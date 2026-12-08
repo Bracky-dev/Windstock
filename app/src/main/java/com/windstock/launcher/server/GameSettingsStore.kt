@@ -115,9 +115,13 @@ object GameSettingsStore {
      * Server tab since that screen loaded. False when there is no settings.json
      * yet: the server has never run.
      */
-    fun writeValue(section: String, key: String, value: Any): Boolean {
+    fun writeValue(section: String, key: String, value: Any, createIfMissing: Boolean = false): Boolean {
         return try {
-            val obj = JSONObject(Paths.settingsFile.readText())
+            val obj = if (createIfMissing && !Paths.settingsFile.exists()) {
+                // The server has never run: start the file with this value; it fills in the rest.
+                Paths.settingsFile.parentFile?.mkdirs()
+                JSONObject()
+            } else JSONObject(Paths.settingsFile.readText())
             val sec = obj.optJSONObject(section) ?: JSONObject().also { obj.put(section, it) }
             sec.put(key, value)
             AtomicFile.write(Paths.settingsFile, obj.toString(2))

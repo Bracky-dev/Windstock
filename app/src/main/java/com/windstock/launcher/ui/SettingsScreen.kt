@@ -131,15 +131,21 @@ fun SettingsScreen(nav: Nav) {
         }
     }
 
+    BackupSection()
+
     Section(footer = "Download your country's real PokéStops and gyms.") {
         NavRow("World Data") { nav.push(Route.WorldData) }
     }
 
+    // The editor belongs to the server on THIS phone; online, the same ports hold a tunnel.
+    val editorHere = prefs.serverMode == ServerMode.EMBEDDED
     Section("Game Editor",
-        footer = if (serverState == ServerState.RUNNING)
+        footer = if (!editorHere)
+            "The editor only works when you play offline. Windstock Online can't be edited from here — set Server to \"This phone\" to use it."
+        else if (serverState == ServerState.RUNNING)
             "Items, candy, stardust, XP and level, PokéStops and gyms, loot tables, raids and accounts. Research and the events calendar unlock at level 5, so that is where to set it."
         else "Start the server first — the editor runs inside it.") {
-        NavRow("Open the editor") { if (serverState == ServerState.RUNNING) nav.push(Route.GameEditor) }
+        NavRow("Open the editor") { if (editorHere && serverState == ServerState.RUNNING) nav.push(Route.GameEditor) }
     }
 
     Section("Where things are") {
@@ -197,6 +203,40 @@ private fun ProfileSection() {
                 modifier = Modifier.padding(horizontal = 8.dp)) { Text("Open the leaderboard") }
         } else {
             Note("The leaderboard is only on Windstock.")
+        }
+    }
+}
+
+/** Settings > Trainer backup: export / import this phone's trainers (ProfileBackup). */
+@Composable
+private fun BackupSection() {
+    val context = LocalContext.current
+    var message by remember { mutableStateOf<String?>(null) }
+    var staged by remember { mutableStateOf(false) }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) message = try {
+            val n = com.windstock.launcher.ProfileBackup.export(context, uri)
+            "Saved a backup of $n trainer${if (n == 1) "" else "s"}."
+        } catch (e: Exception) { e.message }
+    }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) message = try {
+            val names = com.windstock.launcher.ProfileBackup.stage(context, uri)
+            staged = true
+            "Ready to restore ${names.joinToString(", ")}. Restart Windstock to finish."
+        } catch (e: Exception) { e.message }
+    }
+    Section("Trainer backup",
+        footer = "Your trainers on this phone's server — Pokémon, bag, Pokédex, research and friends — in one file. " +
+            "Importing replaces trainers with the same name the next time Windstock starts; the old saves are kept beside them.") {
+        NavRow("Export backup") { exporter.launch(com.windstock.launcher.ProfileBackup.fileName()) }
+        NavRow("Import backup") { importer.launch(arrayOf("*/*")) }
+        message?.let { Note(it) }
+        if (staged) {
+            TextButton(onClick = {
+                Launcher.stopServer()
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }) { Text("Restart Windstock to restore") }
         }
     }
 }

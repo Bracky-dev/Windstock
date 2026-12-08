@@ -259,8 +259,61 @@ object OSMImport {
                 progress: (Float, String) -> Unit, isCancelled: () -> Boolean): Summary {
         val (forts, scanned) = extract(open, progress, isCancelled)
         progress(0.97f, "Writing the pack…")
-        PackWriter.write(forts, out, name, region)
+        PackWriter.write(forts, out, name, region, lastParks)
         return Summary(forts.size, forts.count { it.gym }, scanned)
+    }
+
+    /** Park outlines from the last [extract] (written into the pack for nests). */
+    @Volatile private var lastParks: List<Park> = emptyList()
+
+    /** leisure values that count as a park for nests (tools/fetch_parks.py's set). */
+    val PARK_VALUES = setOf("park", "garden", "nature_reserve", "recreation_ground", "common")
+
+    /** One park outline rasterised onto S2 cells, like the iOS importer and tools/fetch_parks.py. */
+    class Park(val id: Long, val name: String, val lat: Double, val lng: Double,
+               val area: Double, val level: Int, val cells: LongArray) {
+        companion object {
+            fun make(id: Long, name: String, la: DoubleArray, lo: DoubleArray): Park? {
+                val n = la.size
+                if (n < 4) return null
+                val lat0 = la.average()
+                val kx = 111_320.0 * maxOf(0.2, cos(Math.toRadians(lat0))); val ky = 110_540.0
+                var a = 0.0
+                for (i in 0 until n - 1) a += (lo[i] * kx) * (la[i + 1] * ky) - (lo[i + 1] * kx) * (la[i] * ky)
+                val area = abs(a) / 2
+                if (area < 5_000 || area >= 400_000_000) return null
+                val minLat = la.min(); val maxLat = la.max(); val minLng = lo.min(); val maxLng = lo.max()
+                val level = if (area > 2_000_000) 15 else 17
+                var step = if (level == 17) 30.0 else 120.0
+                val c0 = ((maxLat - minLat) * ky / step) * ((maxLng - minLng) * kx / step)
+                if (c0 > 40_000) step *= sqrt(c0 / 40_000)
+                val dLat = step / ky; val dLng = step / kx
+                val cells = HashSet<Long>()
+                var y = minLat + dLat / 2
+                while (y < maxLat) {
+                    var x = minLng + dLng / 2
+                    while (x < maxLng) {
+                        if (inside(y, x, la, lo)) cells.add(S2Cell.id(y, x, level))
+                        x += dLng
+                    }
+                    y += dLat
+                }
+                val cLat = (minLat + maxLat) / 2; val cLng = (minLng + maxLng) / 2
+                if (cells.isEmpty()) cells.add(S2Cell.id(cLat, cLng, level))
+                return Park(id, name, Math.round(cLat * 1e7) / 1e7, Math.round(cLng * 1e7) / 1e7,
+                    area, level, cells.toLongArray())
+            }
+
+            private fun inside(y: Double, x: Double, la: DoubleArray, lo: DoubleArray): Boolean {
+                var c = false
+                var j = la.size - 1
+                for (i in la.indices) {
+                    if ((la[i] > y) != (la[j] > y) && x < (lo[j] - lo[i]) * (y - la[i]) / (la[j] - la[i]) + lo[i]) c = !c
+                    j = i
+                }
+                return c
+            }
+        }
     }
 
     /** The two passes without the SQLite step: (forts, features scanned). */
@@ -268,6 +321,7 @@ object OSMImport {
                          isCancelled: () -> Boolean = { false }): Pair<List<Fort>, Int> {
         val ex = Extractor()
         ex.run(open, progress, isCancelled)
+        lastParks = ex.parks
         return ex.forts to ex.scanned
     }
 
@@ -503,10 +557,12 @@ object OSMImport {
         return info to groups
     }
 
-    private class PendingWay(val oid: String, val gym: Boolean, val name: String, val refs: LongArray)
+    private class PendingWay(val oid: String, val gym: Boolean, val name: String, val refs: LongArray,
+                             val park: Boolean = false)
 
     private class Extractor {
         val forts = ArrayList<Fort>()
+        val parks = ArrayList<Park>()
         /** Features that carried one of KEYS -- what osmium's KeyFilter passes. */
         var scanned = 0
         private val ways = ArrayList<PendingWay>()
@@ -556,6 +612,15 @@ object OSMImport {
                     n++
                 }
                 if (n == 0) continue
+                if (w.park) {
+                    val pla = ArrayList<Double>(); val plo = ArrayList<Double>()
+                    for (ref in w.refs) {
+                        val packed = located.get(ref) ?: continue
+                        pla.add((packed shr 32).toInt() / 1e7); plo.add(packed.toInt() / 1e7)
+                    }
+                    Park.make(w.oid.drop(1).toLongOrNull() ?: 0L, w.name, pla.toDoubleArray(), plo.toDoubleArray())
+                        ?.let { parks.add(it) }
+                }
                 forts.add(Fort("OSM" + w.oid, round7(lat / n), round7(lng / n), w.gym, w.name))
             }
             ways.clear()
@@ -722,7 +787,12 @@ object OSMImport {
             var acc = 0L
             while (rr.more) { acc += rr.sint(); list.add(acc) }
             if (list.size == 0) return
-            ways.add(PendingWay(oid, gym, name, list.toArray()))
+            val arr = list.toArray()
+            var park = false
+            if (arr.size >= 4 && arr.first() == arr.last()) {
+                for (i in 0 until n) if (info.role(keys[i]) == 3 && info.string(vals[i]) in PARK_VALUES) park = true
+            }
+            ways.add(PendingWay(oid, gym, name, arr, park))
         }
 
         /** Records needed node locations. True if the block had ways or relations. */
@@ -864,7 +934,8 @@ object S2Cell {
 
 /** The pack file, exactly as tools/build_world_db.py writes it. */
 object PackWriter {
-    fun write(forts: List<OSMImport.Fort>, out: File, name: String, region: String) {
+    fun write(forts: List<OSMImport.Fort>, out: File, name: String, region: String,
+              parks: List<OSMImport.Park> = emptyList()) {
         out.parentFile?.mkdirs()
         val tmp = File(out.path + ".tmp")
         tmp.delete()
@@ -892,11 +963,32 @@ object PackWriter {
                 }
                 st.close()
                 db.execSQL("CREATE INDEX forts_cell ON forts(cell)")
+                // Park outlines in parks.py's schema, so nests on this phone's server follow
+                // real parks. Smallest park first: it keeps a cell parks share.
+                if (parks.isNotEmpty()) {
+                    db.execSQL("CREATE TABLE parks (id INTEGER PRIMARY KEY, name TEXT, lat REAL, lng REAL, area_m2 INTEGER, level INTEGER)")
+                    db.execSQL("CREATE TABLE park_cells (cell INTEGER PRIMARY KEY, park INTEGER, rank INTEGER) WITHOUT ROWID")
+                    val ps = db.compileStatement("INSERT OR IGNORE INTO parks VALUES (?,?,?,?,?,?)")
+                    val cs = db.compileStatement("INSERT OR IGNORE INTO park_cells VALUES (?,?,?)")
+                    for ((rank, p) in parks.sortedBy { it.area }.withIndex()) {
+                        ps.bindLong(1, p.id); ps.bindString(2, p.name); ps.bindDouble(3, p.lat)
+                        ps.bindDouble(4, p.lng); ps.bindLong(5, p.area.toLong()); ps.bindLong(6, p.level.toLong())
+                        ps.executeInsert(); ps.clearBindings()
+                        for (c in p.cells) {
+                            cs.bindLong(1, c); cs.bindLong(2, p.id); cs.bindLong(3, rank.toLong())
+                            cs.executeInsert(); cs.clearBindings()
+                        }
+                    }
+                    ps.close(); cs.close()
+                    db.execSQL("CREATE INDEX parks_lat ON parks(lat)")
+                }
                 val built = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
                 for ((k, v) in listOf(
                     "name" to name, "region" to region, "fort_count" to forts.size.toString(),
                     "biome_count" to "0", "biome_level" to "12", "terrain_points" to "[]",
-                    "built" to built, "source" to "osm.pbf, converted on device")) {
+                    "built" to built, "source" to "osm.pbf, converted on device",
+                    "park_count" to parks.size.toString()) + (if (parks.isEmpty() || forts.isEmpty()) emptyList() else listOf(
+                    "bbox" to "[[${forts.minOf { it.lat }}, ${forts.minOf { it.lng }}, ${forts.maxOf { it.lat }}, ${forts.maxOf { it.lng }}]]"))) {
                     db.insert("meta", null, ContentValues().apply { put("key", k); put("value", v) })
                 }
                 db.setTransactionSuccessful()

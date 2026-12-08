@@ -98,7 +98,7 @@ done
 
 echo "==> seed data"
 mkdir -p "$OUT/seed-data"
-for f in settings.json places.json events.json gyms.json lures.json raid.json nominations.json; do
+for f in settings.json places.json events.json raid.json nominations.json; do
     [ -f "$SERVER/data/$f" ] && cp "$SERVER/data/$f" "$OUT/seed-data/"
 done
 # Hand-placed stops sit wherever YOU stood when you made them; ship the

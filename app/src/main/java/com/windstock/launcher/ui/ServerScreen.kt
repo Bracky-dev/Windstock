@@ -111,6 +111,18 @@ fun ServerScreen(nav: Nav) {
         }
     }
 
+    if (prefs.serverMode == ServerMode.EMBEDDED) {
+        // Generation 2 on this phone's server: off by default (settings.json spawns.gen2_enabled).
+        var gen2 by remember { mutableStateOf(GameSettingsStore.readValue("spawns", "gen2_enabled") as? Boolean ?: false) }
+        Section(footer = "Johto Pokémon (#152–251) in the wild, the Pokédex and eggs. Experimental — off by default. Applies to Pokémon that spawn afterwards.") {
+            ToggleRow("Generation 2", gen2) { on ->
+                gen2 = on
+                GameSettingsStore.writeValue("spawns", "gen2_enabled", on, createIfMissing = true)
+                WSLog("settings", "Gen 2 ${if (on) "on" else "off"}")
+            }
+        }
+    }
+
     Section("Game rules", footer = "Spawns, catching, PokéStops, gyms, eggs, raids and the rest — edited here in the app rather than the web page.") {
         NavRow("Server settings") { nav.push(Route.ServerSettings(emptyList())) }
     }

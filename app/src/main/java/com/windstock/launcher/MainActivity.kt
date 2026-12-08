@@ -1,5 +1,8 @@
 package com.windstock.launcher
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
 import android.Manifest
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -15,6 +18,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -37,7 +42,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -136,9 +144,19 @@ private fun Root() {
     BackHandler(enabled = stack.size > 1) { nav.pop() }
 
     val route = stack.last()
+    val isPlay = route == Route.Play
+    // The Play hero is blue under the status bar: light icons there, restored on leaving.
+    val view = LocalView.current
+    DisposableEffect(isPlay) {
+        val window = (view.context as? android.app.Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val previous = controller?.isAppearanceLightStatusBars
+        if (isPlay) controller?.isAppearanceLightStatusBars = false
+        onDispose { if (isPlay && previous != null) controller?.isAppearanceLightStatusBars = previous }
+    }
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (!isPlay) TopAppBar(
                 title = { Text(titleFor(route)) },
                 navigationIcon = {
                     if (stack.size > 1) {
@@ -174,9 +192,10 @@ private fun Root() {
         when (route) {
             // The editor is a full-bleed web view, not a scrolling list.
             Route.GameEditor -> Column(Modifier.padding(padding).fillMaxSize()) { GameEditorScreen() }
+            Route.Play -> PlayPage(padding) { PlayScreen(nav) }
             else -> ScrollPage(padding) {
                 when (route) {
-                    Route.Play -> PlayScreen(nav)
+                    Route.Play -> {}
                     Route.Mods -> ModsScreen()
                     Route.Server -> ServerScreen(nav)
                     is Route.ServerSettings -> GameSettingsScreen(nav, route.path)
@@ -190,6 +209,24 @@ private fun Root() {
             }
         }
       }
+    }
+}
+
+/** Play: no top bar and no top padding (the hero runs under the status bar), no side padding either. */
+@Composable
+private fun PlayPage(padding: PaddingValues, content: @Composable () -> Unit) {
+    val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    androidx.compose.foundation.layout.Box(
+        Modifier
+            .padding(start = padding.calculateStartPadding(dir), end = padding.calculateEndPadding(dir),
+                bottom = padding.calculateBottomPadding())
+            .fillMaxSize(),
+    ) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { content() }
+        // The status bar stays on blue once the hero has scrolled away.
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxWidth().height(padding.calculateTopPadding())
+                .background(androidx.compose.ui.graphics.Color(0xFF013082)))
     }
 }
 

@@ -31,7 +31,7 @@ object LogExport {
         """.trimIndent() + "\n"
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val out = File(dir, "windstock-log-${BuildConfig.VERSION_CODE}.txt")
-        out.writeText(header + redact(raw))
+        out.writeText(header + redact(raw + GameLog.forExport(Paths.logsDir)))
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", out)
         return Intent.createChooser(
             Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)

@@ -8,7 +8,7 @@ class WindstockApp : Application() {
         super.onCreate()
         // Windstock 64 runs the game in this app's ":game" process (GameActivity, w64 flavour):
         // nothing of the launcher (log, prefs, notifications, the server) belongs there.
-        if (isGameProcess()) return
+        if (isGameProcess()) { GameLog.start(this); return }
         Launcher.init(this)
     }
 

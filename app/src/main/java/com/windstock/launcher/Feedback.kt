@@ -19,7 +19,9 @@ import java.net.URL
  * (GET /api/news). The last answer is kept on disk so the card shows offline too.
  */
 object WindstockNews {
-    data class Item(val id: String, val at: Long, val title: String, val body: String)
+    data class Item(val id: String, val at: Long, val title: String, val body: String,
+        /** Optional https link the row opens (e.g. the Discord invite). */
+        val link: String? = null)
 
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     val items: StateFlow<List<Item>> = _items
@@ -37,7 +39,8 @@ object WindstockNews {
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val id = o.optString("id"); val title = o.optString("title"); val body = o.optString("body")
-            if (id.isEmpty() || title.isEmpty()) null else Item(id, o.optLong("at"), title, body)
+            if (id.isEmpty() || title.isEmpty()) null else Item(id, o.optLong("at"), title, body,
+                o.optString("link").takeIf { it.startsWith("https://") })
         }.sortedByDescending { it.at }
     }
 
@@ -87,7 +90,7 @@ object WindstockNews {
                 _items.value = list
                 try {
                     cacheFile.writeText(JSONArray(list.map {
-                        JSONObject().put("id", it.id).put("at", it.at).put("title", it.title).put("body", it.body)
+                        JSONObject().put("id", it.id).put("at", it.at).put("title", it.title).put("body", it.body).put("link", it.link)
                     }).toString())
                 } catch (_: Exception) {}
             }

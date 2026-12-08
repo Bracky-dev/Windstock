@@ -65,6 +65,8 @@ object Launcher {
         app = context.applicationContext
         Paths.init(app)
         WSLog.open(Paths.logsDir)
+        // A trainer backup imported last time: restore it before the server can start.
+        ProfileBackup.applyPending()
         _prefs.value = LauncherPrefs.load()
         _mods.value = ModsConfig.load()
         // Write both out on first run so the files exist for the provider.
@@ -214,7 +216,8 @@ object Launcher {
             .put("version", 1)
             .put("launcher", BuildConfig.VERSION_NAME)
             .put("inject", p.injectMods)
-            .put("mods", m.toJson().getJSONObject("mods"))
+            .put("mods", if (vanillaRun) JSONObject().apply { m.mods.keys.forEach { put(it, false) }; put("plain_login", true) }
+                         else m.toJson().getJSONObject("mods"))
             .put("values", m.toJson().getJSONObject("values"))
             .put("net", net)
             .put("server", PythonServer.state.value.name.lowercase())
@@ -287,7 +290,14 @@ object Launcher {
         }.start()
     }
 
-    fun launchGame(context: Context) {
+    /** Vanilla on the Play screen: this run of the game gets every mod switched off
+     *  (the saved switches are untouched). Cleared by the next normal Play. */
+    @Volatile var vanillaRun = false
+        private set
+
+    fun launchGame(context: Context, vanilla: Boolean = false) {
+        vanillaRun = vanilla
+        if (vanilla) WSLog("launcher", "Vanilla launch: all mods off for this run")
         _updateUrl.value?.let { url ->
             stopCountdown()
             val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
@@ -299,7 +309,7 @@ object Launcher {
         _launchError.value = null
         val p = _prefs.value
         if (serverNeededAndDown()) startServer(context)
-        WSLog("launcher", "launching the game (mods ${if (p.injectMods) "on" else "off"}, server ${p.serverMode.key})")
+        WSLog("launcher", "launching the game (mods ${if (vanilla) "off (Vanilla)" else if (p.injectMods) "on" else "off"}, server ${p.serverMode.key})")
         GameInstaller.launch(context)?.let {
             WSLog("launcher", "launch failed: $it")
             _launchError.value = it

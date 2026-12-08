@@ -44,6 +44,10 @@ object ModsCatalog {
                 "Binoculars button on the map, the research screens and the All Events calendar. Unlocks at trainer level 5."),
             ModDescriptor("launcher_button", "Back to Launcher",
                 "A Back to Launcher option at the bottom of the game's Settings that brings the launcher to the front."),
+            // 0.71 only (the 0.35 agent never reads it): own key, like iOS ModsCatalog.only071
+            ModDescriptor("keep_ball071", "Keep Ball (0.71)",
+                "The ball you threw last (say an Ultra Ball) is still picked in the next encounter.",
+                defaultOn = false),
         )),
         ModSection("Movement", listOf(
             ModDescriptor("gps", "Location spoofing",
@@ -56,12 +60,19 @@ object ModsCatalog {
             ModDescriptor("sound_packs", "Sound Packs",
                 "Plays your own music and effect files from the pack folder. Pick a pack in the game's Settings > About."),
             ModDescriptor("fps60", "60 FPS",
-                "Unlocks the frame rate, because the game caps at 30."),
+                "Unlocks the frame rate, because the game caps at 30. Smoother, but older phones get hot and can stutter.",
+                defaultOn = false),
             ModDescriptor("weather", "Weather",
                 "Real local weather in the 3D scene: fog and haze on the map and in catches."),
             ModDescriptor("weather_rain3d", "Rain, Snow and Wind",
                 "Falling rain with ripples, snow and gusts drawn in the 3D world, on the map and in catches.",
                 requires = listOf("weather")),
+            // 0.71 only
+            ModDescriptor("weather_tint", "Weather Colours (0.71)",
+                "The ground, sky and catch backdrop take the weather's colour."),
+            ModDescriptor("halloween_sky_fog", "Halloween sky fog (0.71)",
+                "The fog band at the horizon during the Halloween night look.",
+                defaultOn = false),
         )),
     )
 
@@ -106,7 +117,10 @@ data class ModsConfig(
 
     companion object {
         val defaults: ModsConfig
-            get() = ModsConfig(mods = ModsCatalog.all.associate { it.key to it.defaultOn })
+            get() = ModsConfig(version = CURRENT_VERSION, mods = ModsCatalog.all.associate { it.key to it.defaultOn })
+
+        /** 2 (2026-11-14): 60 FPS became opt-in -- older phones overheated and stuttered at 60. */
+        const val CURRENT_VERSION = 2
 
         fun load(): ModsConfig {
             val f = Paths.modsFile
@@ -119,9 +133,10 @@ data class ModsConfig(
                 // a mod that no longer exists is dropped from the file.
                 val known = ModsCatalog.all.map { it.key }.toSet()
                 ModsCatalog.all.forEach { if (it.key !in mods) mods[it.key] = it.defaultOn }
+                if (o.optInt("version", 1) < 2) mods["fps60"] = false    // one-time: 60 FPS is opt-in now
                 val values = mutableMapOf<String, Double>()
                 o.optJSONObject("values")?.let { v -> v.keys().forEach { values[it] = v.optDouble(it) } }
-                ModsConfig(o.optInt("version", 1), mods.filterKeys { it in known }, values)
+                ModsConfig(maxOf(o.optInt("version", 1), CURRENT_VERSION), mods.filterKeys { it in known }, values)
             } catch (e: Exception) {
                 WSLog("mods", "could not read mods.json (${e.message}) -- defaults")
                 defaults

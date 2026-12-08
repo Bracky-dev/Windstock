@@ -12,7 +12,7 @@ object Distribution {
      */
     const val worldCatalogURL = ""
     /** The public Windstock server's "IP:port" pre-filled in Windstock Online (the Windstock VPS). */
-    const val onlineAddress = "2.29.24.78:8888"
+    const val onlineAddress = "129.121.177.143:8888"
 }
 
 enum class ServerMode(val key: String) {

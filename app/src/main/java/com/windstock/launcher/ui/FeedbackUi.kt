@@ -1,7 +1,22 @@
 package com.windstock.launcher.ui
 
 import android.content.Intent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Newspaper
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,7 +60,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Play › What's new: the newest two items from the website, the rest a tap away. */
+/** Play › What's new: the newest two items; the whole card opens the full list. */
 @Composable
 fun NewsSection() {
     val items by WindstockNews.items.collectAsState()
@@ -54,54 +69,70 @@ fun NewsSection() {
     LaunchedEffect(Unit) { WindstockNews.refresh() }
     if (items.isEmpty()) return
     val unread = items.count { it.at > seenAt }
-    Section("What's new") {
-        items.take(2).forEach { NewsRow(it, it.at > seenAt, 3) }
-        if (items.size > 2 || unread > 0) {
-            TextButton(onClick = { if (items.size > 2) all = true else WindstockNews.markSeen() },
-                modifier = Modifier.padding(horizontal = 8.dp)) {
-                Text(if (items.size > 2) "All news" else "Got it")
+    Section {
+        Column(Modifier.clickable(role = Role.Button, onClickLabel = "Open the full news list") { all = true }) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Filled.Newspaper, null, tint = WSColors.accent, modifier = Modifier.size(20.dp))
+                Text("What's new", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                if (unread > 0) Text("$unread NEW", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = WSColors.accent)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            items.take(2).forEach { NewsRow(it, it.at > seenAt, 3) }
         }
     }
     if (all) {
-        AlertDialog(
-            onDismissRequest = { all = false; WindstockNews.markSeen() },
-            confirmButton = { TextButton(onClick = { all = false; WindstockNews.markSeen() }) { Text("Done") } },
-            title = { Text("What's new") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    items.forEach { NewsRow(it, it.at > seenAt, null, inset = false) }
+        val close = { all = false; WindstockNews.markSeen() }
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("What's new", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = close) { Text("Done") }
+                    }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                        items.forEach { NewsRow(it, it.at > seenAt, null, inset = false) }
+                    }
                 }
-            },
-        )
+            }
+        }
     }
 }
 
 /**
- * Play › Invite friends: the trainer's own invite link from the website, shared
- * from the launcher (InviteCard in PlayView.swift). Windstock only, once the
- * server knows who plays here and that trainer has a website profile.
+ * Play › Invite friends: compact row with the trainer's own invite link from the
+ * website (InviteCard in PlayView.swift). Windstock only, once the server knows who
+ * plays here and that trainer has a website profile.
  */
 @Composable
 fun InviteSection() {
     val invite by WindstockProfile.invite.collectAsState()
     val inv = invite ?: return
     val context = LocalContext.current
-    Section("Invite friends") {
+    Section {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.Group, null, tint = WSColors.accent, modifier = Modifier.size(20.dp))
+            Text("Invite friends", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            Button(
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Play Windstock with me")
+                        putExtra(Intent.EXTRA_TEXT, "Catch 'em like it's 2016 -- join me on Windstock: ${inv.url}")
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share my invite"))
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = WSColors.accent, contentColor = Color(0xFF00241A)),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Share") }
+        }
         Note("Bring a friend to Windstock. When they reach level ${inv.level}, you get ${inv.coins} " +
             "PokéCoins, and your ${ordinal(inv.masterBallAt)} friend also brings a Master Ball.")
-        Button(
-            onClick = {
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Play Windstock with me")
-                    putExtra(Intent.EXTRA_TEXT, "Catch 'em like it's 2016 -- join me on Windstock: ${inv.url}")
-                }
-                context.startActivity(Intent.createChooser(send, "Share my invite"))
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = WSColors.accent),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        ) { Text("Share my invite") }
         if (inv.invited > 0) Note("${inv.invited} joined with your link, ${inv.counted} reached level ${inv.level}.")
     }
 }
@@ -133,6 +164,16 @@ private fun NewsRow(item: WindstockNews.Item, isNew: Boolean, lines: Int?, inset
         }
         Text(item.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = lines ?: Int.MAX_VALUE)
+        item.link?.let { link ->
+            val context = LocalContext.current
+            TextButton(onClick = {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)))
+                } catch (_: android.content.ActivityNotFoundException) {}
+            }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                Text(if (link.contains("discord")) "Open Discord ↗" else "Open link ↗")
+            }
+        }
     }
 }
 
