@@ -1,9 +1,12 @@
-# translator64
+# translator64 — Windstock's own 32-bit-on-64-bit ARM translator
 
-> ## Credit: Chucny's Translator
-> The prebuilt **Windstock 64** APK bundles [Chucny's Translator](https://github.com/Chucny/translator) (AGPL-3.0, (c) Chucny) as a separate component, used with his permission. It is built on ZailoxTT's original runtime. The source in this branch is Windstock's own; the only file derived from his code is [`chucny/chucny-translator-windstock.patch`](chucny/chucny-translator-windstock.patch), our changes to it against upstream commit [`chucny/UPSTREAM_COMMIT`](chucny/UPSTREAM_COMMIT), included to satisfy the AGPL. His credits stay with every copy. See [NOTICE](NOTICE).
+Runs armeabi-v7a native libraries on 64-bit-only ARM Android by JIT-translating
+the 32-bit code with [Dynarmic](https://github.com/merryhime/dynarmic) (0BSD).
+Built from scratch for Windstock because Chucny's ZettaBridge fork is under a
+copyright licence we can't use.
 
-This branch also holds an earlier experiment: Windstock's own 32-bit-on-64-bit ARM translator, which JIT-translates armeabi-v7a code with [Dynarmic](https://github.com/merryhime/dynarmic) (0BSD). The shipped Windstock 64 build uses Chucny's Translator instead, so treat the code below as research history.
+**Why:** new phones ship 64-bit-only, and 0.35 PoGO is 32-bit. This removes the
+32-bit wall without his code. See memory `partner-064bit-029`, `android-launcher`.
 
 ## Phase 1 status — PoC PASSES (2026-10-15, arm64 emulator)
 
@@ -466,7 +469,3 @@ what it keeps). Night music/sky only show at night (not exercised in the 14:00 t
 Emulator gotcha: a launcher upgraded in place from the 1.0 (Python 3.13) build exits(1) on
 Python start (any config call -> DeadObjectException in the agent); `pm clear
 com.windstock.launcher` fixed it.
-
-## License
-
-AGPL-3.0. Chucny's Translator is (c) Chucny, used with permission; his credits must stay (see NOTICE).

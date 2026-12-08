@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Windstock 0.71 on Chucny's Translator (64-bit host). Built by
+     android-launcher/tools/make_w64_071_apk.sh. Only location among the dangerous permissions:
+     Unity hangs black if one is ungranted (grant it before the engine starts). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.windstock.w071"
+    android:versionCode="1" android:versionName="0.71-t64">
+
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="30" />
+    <uses-feature android:glEsVersion="0x00020000" android:required="true" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application
+        android:label="Windstock 0.71 (64)"
+        android:hardwareAccelerated="true"
+        android:usesCleartextTraffic="true"
+        android:extractNativeLibs="true">
+        <activity
+            android:name=".Game071Activity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|uiMode|keyboard|navigation|fontScale|density|smallestScreenSize"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="unityplayer.UnityActivity" android:value="true" />
+            <meta-data android:name="unityplayer.ForwardNativeEventsToDalvik" android:value="true" />
+        </activity>
+
+        <!-- the game's metadata (its classes come from the game's dex) -->
+        <meta-data android:name="unityplayer.SkipPermissionsDialog" android:value="true" />
+        <meta-data android:name="android.max_aspect" android:value="2.4" />
+        <meta-data android:name="com.google.android.gms.version" android:value="8115000" />
+        <meta-data android:name="com.upsight.extension.analytics" android:value="com.upsight.android.UpsightAnalyticsExtension" />
+        <meta-data android:name="com.upsight.core" android:value="com.upsight.android.internal.CoreComponentFactory" />
+        <meta-data android:name="com.upsight.extension.googleadvertisingid" android:value="com.upsight.android.UpsightGoogleAdvertisingIdExtension" />
+        <meta-data android:name="com.upsight.extension.googlepushservices" android:value="com.upsight.android.UpsightGooglePushServicesExtension" />
+        <meta-data android:name="com.upsight.extension.managedvariables" android:value="com.upsight.android.UpsightManagedVariablesExtension" />
+        <meta-data android:name="com.upsight.extension.marketing" android:value="com.upsight.android.UpsightMarketingExtension" />
+        <meta-data android:name="com.upsight.session_callbacks" android:value="com.upsight.android.unity.UnitySessionCallbacks" />
+        <meta-data android:name="com.upsight.notification_builder_factory" android:value="com.upsight.android.unity.UnityPushNotificationBuilderFactory" />
+        <meta-data android:name="com.upsight.sdk_opt_in_default" android:value="false" />
+        <meta-data android:name="com.upsight.sdk_plugin" android:value="unity:4.2.5-cb.6" />
+    </application>
+</manifest>
