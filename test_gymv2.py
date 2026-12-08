@@ -1,6 +1,6 @@
 """
 Gym v2 test (gymv2.py + the gym paths in world.py / protocol.py), no phone and no
-running server needed. Like test_raids.py it runs from a temp copy of the server,
+running server needed. It runs from a temp copy of the server,
 so its data/ is throwaway and your real trainers and gyms are never touched.
 
     python3 test_gymv2.py
@@ -29,8 +29,7 @@ def _isolate():
         shutil.copy(f, tmp)
     os.makedirs(os.path.join(tmp, "data"))
     with open(os.path.join(tmp, "data", "settings.json"), "w") as fh:
-        json.dump({"gyms": {"v2": True, "npc_defenders": 0},
-                   "raids": {"scheduled": False}}, fh)
+        json.dump({"gyms": {"v2": True, "npc_defenders": 0}}, fh)
     env = dict(os.environ, WS_GYMV2_TEST_CHILD="1")
     try:
         return subprocess.call([sys.executable, os.path.join(tmp, "test_gymv2.py")],

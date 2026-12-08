@@ -262,8 +262,8 @@ def feed(username, fort_id, uid, now_ms=None):
 
 def _name(m):
     try:
-        import raidlobby
-        return raidlobby._name(m["pokemon_id"])
+        import admin
+        return str(admin.DEX[int(m["pokemon_id"])])
     except Exception:
         return "The Pokémon"
 

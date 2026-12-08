@@ -8,7 +8,8 @@
     "trainer": "Rival",
     "team": 2,
     "npc": true,
-    "deployed_ms": 1792367667317
+    "deployed_ms": 1795391930831,
+    "stamina": null
    },
    {
     "uid": 4227018156487634907,
@@ -17,12 +18,14 @@
     "trainer": "Rival",
     "team": 2,
     "npc": true,
-    "deployed_ms": 1792367667317
+    "deployed_ms": 1795391930831,
+    "stamina": 22,
+    "hurt_ms": 1795391943820
    }
   ]
  },
  "prestige": {
-  "0995986381a90906438048c3ae5c8e72.16": 19264
+  "0995986381a90906438048c3ae5c8e72.16": 18264
  },
  "npc_cleared": {
   "0995986381a90906438048c3ae5c8e72.16": 1791116871000

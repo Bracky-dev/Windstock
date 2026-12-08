@@ -75,7 +75,7 @@ def _mix(n):
     return n
 
 
-# ---- REAL terrain from OSM (data/osm_biomes.json, made by fetch_osm_biomes.py) --
+# ---- REAL terrain from OSM (world packs; a legacy data/osm_biomes.json is converted)
 # A list of {lat,lng,biome} points; a location takes the biome of the nearest one
 # within _MAX_M. Where there's no OSM terrain nearby (rural gaps), we fall back to
 # the deterministic hash model, so the world is still varied everywhere.
@@ -98,12 +98,24 @@ _cache = {}                      # region-cell id -> biome name (memoised lookup
 
 
 def _db():
-    """world.sqlite, when there is no osm_biomes.json to read -- the phone,
-    where loading the JSON costs ~477 MB of heap. See worlddb.py."""
+    """The world packs, once there is no osm_biomes.json to read: loading the
+    JSON costs ~477 MB of heap, so worldbuild.migrate_legacy converts it into a
+    pack and renames it. See worlddb.py."""
     if os.path.exists(_TERRAIN_FILE):
         return None
+    _drop_json_cache()
     import worlddb
     return worlddb if worlddb.path() else None
+
+
+def _drop_json_cache():
+    """Free the JSON-sourced cell map / terrain points once the file is gone."""
+    if _cells["map"] or _cells["mtime"] is not None:
+        with _tlock:
+            _cells["mtime"], _cells["map"], _cells["level"] = None, {}, 12
+            _terrain["mtime"], _terrain["pts"] = None, []
+        import gc
+        gc.collect()
 
 
 def _load_cells():
@@ -136,7 +148,7 @@ def _load_terrain():
     if db is not None:
         # a handful of points (104 in the US file), so memory is not a concern
         # keyed on the installed packs, so a newly downloaded one is picked up
-        key = ("db", tuple(db.paths()))
+        key = ("db", tuple((p, db._mtime(p)) for p in db.paths()))
         with _tlock:
             if _terrain["mtime"] != key:
                 _terrain["mtime"], _terrain["pts"] = key, db.terrain_points()
@@ -179,8 +191,12 @@ def _terrain_biome(lat, lng):
 # 2016 nests: a patch of the map spawns mostly ONE species, and which species
 # rotates on a cycle. We make ~1 in 3 regions a nest, picking from the classic
 # nestable species, and rotate them every `rotation_days`.
-NEST_SPECIES = [1, 4, 7, 25, 133, 147, 66, 63, 129, 92, 41, 74, 60, 72, 98, 116,
-                43, 46, 48, 27, 21, 16, 19, 39, 37, 58, 88, 100, 104, 109]
+# The 2016 nest pool ("Pogo in 2016" PDF, Nests > Which species nested): mostly
+# unevolved species. Dratini, the Hitmons, Lickitung and the regionals were gone
+# after the first migration (July 29, 2016).
+NEST_SPECIES = [1, 4, 7, 25, 23, 27, 29, 32, 35, 37, 39, 43, 46, 50, 52, 58, 63, 66,
+                69, 74, 77, 79, 84, 86, 90, 92, 95, 96, 104, 111, 120, 123, 124, 125,
+                126, 127, 129, 133, 138, 140]
 
 
 def park_nest_species(lat, lng, now_ms, rotation_days=14, share=0.67):

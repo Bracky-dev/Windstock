@@ -179,21 +179,6 @@ using the chances as odds (count columns are ignored). Chance: 1 = row always dr
 never, and the first row tops a spin up to the minimum. Applies to the next spin &mdash; no
 restart.</div>
 
-<h2>Raid</h2>
-<div class="bar">
-  <button onclick="raidToggle()" id="b-raid">Raid: off</button>
-  <select id="raid-mon"></select>
-  <label class="inline-label">CP
-    <input id="raid-cp" type="number" value="3000" min="10" max="9999" size="5"></label>
-  <input id="raid-name" value="raid" size="8" title="trainer name shown at the gym">
-  <button onclick="raidSave()">Apply</button>
-</div>
-<div class="hint" id="raidhint">Puts one boss in EVERY gym, replacing whatever is
-defending (real defenders are sent home first, nothing is lost). Raids are multiplayer:
-each gym's boss has one shared HP pool (settings.json &rarr; raids) that every trainer
-hits together. When it falls, everyone who dealt enough damage gets it dropped at their
-own feet to catch, and that gym's boss respawns a few minutes later.</div>
-
 <h2>Radar</h2>
 <div class="bar">
   <button onclick="sweep()" id="b-sweep">Sweep now</button>
@@ -556,23 +541,6 @@ async function lootSave(){
   await lootLoad();
   $('loothint').textContent='✓ Saved — applies to the next spin.'; $('loothint').style.color='#7fd1a6';
 }
-function raidPaint(r){
-  $('b-raid').textContent = 'Raid: ' + (r.on ? 'ON' : 'off');
-  $('b-raid').style.background = r.on ? '#8a2b2b' : '';
-  if(r.pokemon_id) $('raid-mon').value = r.pokemon_id;
-  if(r.cp) $('raid-cp').value = r.cp;
-  if(r.trainer) $('raid-name').value = r.trainer;
-}
-async function raidToggle(){
-  const r = await post('/api/raid', {on: $('b-raid').textContent.indexOf('ON') < 0,
-    pokemon_id:+$('raid-mon').value, cp:+$('raid-cp').value, trainer:$('raid-name').value});
-  raidPaint(r); $('raidhint').textContent = r.message; load();
-}
-async function raidSave(){
-  const r = await post('/api/raid', {pokemon_id:+$('raid-mon').value,
-    cp:+$('raid-cp').value, trainer:$('raid-name').value});
-  raidPaint(r); $('raidhint').textContent = r.message; load();
-}
 async function loadNoms(){
   const r = await post('/api/noms', {});
   const box = $('noms');
@@ -755,10 +723,6 @@ $('givecandy').value=25;
 DEX.forEach((n,i)=>{if(i){const o=document.createElement('option');o.value=i;
   o.textContent=i+' '+n;$('ev-species').appendChild(o);}});
 $('ev-species').value=25;
-DEX.forEach((n,i)=>{if(i){const o=document.createElement('option');o.value=i;
-  o.textContent=i+' '+n;$('raid-mon').appendChild(o);}});
-$('raid-mon').value=150;
-post('/api/raid',{}).then(raidPaint);
 post('/api/schedule',{}).then(scPaint);
 lootLoad();
 post('/api/accounts',{}).then(r=>{(r.accounts||[]).forEach(n=>{
@@ -1307,45 +1271,6 @@ class _Handler(BaseHTTPRequestHandler):
                                                   f"({price}) for {target}", "fort": fort})
                 finally:
                     ctx.__exit__(None, None, None)
-            if p == "/api/raid":
-                import world
-                if not d:                      # plain read
-                    return self._json(world.raid())
-                cfg, sent = world.set_raid(d.get("on"), d.get("pokemon_id"),
-                                           d.get("cp"), d.get("trainer"))
-                who = DEX[cfg["pokemon_id"]] if cfg["pokemon_id"] < len(DEX) else "?"
-                msg = (f"Raid ON — {who} CP{cfg['cp']} is now defending every gym"
-                       + (f"; {sent} defender(s) sent home" if sent else "")
-                       if cfg["on"] else
-                       "Raid off — gyms are back to normal and empty")
-                return self._json(dict(cfg, message=msg))
-            if p == "/api/raids":
-                # Scheduled raids (raids.py). {} = list them; {force: GYM_ID or "near",
-                # user, tier, pokemon_id} = start one now; {clear: GYM_ID} = end it.
-                import time as _t, world, raids, settings as CFG, protocol as P
-                now = int(_t.time() * 1000)
-                if d.get("clear"):
-                    raids.clear(str(d["clear"]))
-                    return self._json({"ok": True, "message": f"raid at {d['clear']} ended"})
-                if d.get("force"):
-                    fort = str(d["force"])
-                    if fort == "near":
-                        loc = world.player_location(str(d.get("user") or ""))
-                        near = raids.gyms_around(loc[0], loc[1]) if loc else []
-                        if not near:
-                            return self._json({"ok": False, "message":
-                                               "no gym near that trainer"})
-                        fort = near[0][0]
-                    r = raids.force(fort, d.get("tier"), d.get("pokemon_id"),
-                                    hatch_now=d.get("hatch_now", True))
-                    who = DEX[r["pokemon_id"]] if r["pokemon_id"] < len(DEX) else "?"
-                    return self._json({"ok": True, "raid": raids.view(r, now),
-                                       "message": f"tier {r['tier']} raid: {who} "
-                                                  f"CP{r['cp']} at {fort}"})
-                out = [raids.view(r, now) for r in
-                       (raids.raid_at(f, now) for f in raids.known_gyms()) if r]
-                return self._json({"raids": out, "bosses": world.raid_bosses(),
-                                   "scheduled": CFG.get("raids", "scheduled", cast=bool)})
             if p == "/api/loot":
                 import settings as CFG, protocol as P
                 if "loot" in d:                # save

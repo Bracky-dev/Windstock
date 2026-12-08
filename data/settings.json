@@ -150,24 +150,6 @@
     "   gym_win_xp ........... extra XP for taking down a whole Gym",
     "   raid_xp .............. XP for beating a raid boss",
     "",
-    "raids:  (Raid mode in the World Manager -- multiplayer bosses)",
-    "   boss_hp_multiplier ... the boss has this many times its normal HP, in ONE",
-    "                          pool shared by every trainer fighting it",
-    "   boss_damage_multiplier  the boss's counter-attacks do this fraction of their",
-    "                          normal damage (1.0 = full; a CP 9999 boss one-shots",
-    "                          most Pokemon at full strength)",
-    "   respawn_minutes ...... after it falls, the gym's boss comes back at full HP",
-    "                          this many minutes later",
-    "   min_damage_percent ... share of the boss's HP a trainer must deal to get",
-    "                          the catch (stops a single last-second tap counting)",
-    "   catch_minutes ........ how long the dropped boss stays catchable",
-    "   raid_seconds ......... raid timer shown on the raid screen; when it runs out",
-    "                          the raid fails and the boss heals to full",
-    "   countdown_seconds .... lobby countdown after someone presses Start",
-    "   lobby_seconds ........ 0.71 join window: opens when the first trainer joins,",
-    "                          and the battle starts by itself when it runs out",
-    "   pre_battle_ms ........ pause between the join window and the fight (0.71: 1500)",
-    "",
     "shiny:  (shiny Pokemon -- only species with a shiny model, see make_shiny_bundle.py)",
     "   enabled .............. false = no shinies",
     "   rate ................. chance a spawn is shiny (0.0022 = ~1 in 450). Decided ONCE",
@@ -297,6 +279,7 @@
       129
     ],
     "fast_catch": false,
+    "formula_2016": true,
     "base_catch_rate": 0.55,
     "flee_chance": 0.12,
     "razz_capture_mult": 1.8,
@@ -381,10 +364,10 @@
     "stops_per_gym": 5,
     "let_players_choose": true,
     "team": 1,
-    "defender_minutes": 1440,
+    "defender_minutes": 15,
     "defender_heal_minutes": 30,
     "defender_coins": 20,
-    "max_defenders": 6,
+    "max_defenders": 10,
     "npc_defenders": 2,
     "npc_min_cp": 300,
     "npc_max_cp": 1200,
@@ -393,7 +376,7 @@
     "defender_bonus_stardust": 500,
     "defender_bonus_max_gyms": 10,
     "defender_bonus_cooldown_hours": 21,
-    "v2": true,
+    "v2": false,
     "v2_slots": 6,
     "v2_max_gyms_per_trainer": 20,
     "v2_motivation_decay_per_hour": 0.072,
@@ -419,7 +402,7 @@
     "v2_badge_raid": 1000,
     "prestige_gain_mult": 1.0,
     "prestige_loss_mult": 1.0,
-    "battle_win_coins": 3,
+    "battle_win_coins": 0,
     "battle_win_coins_daily_cap": 30
   },
   "spawns": {
@@ -436,6 +419,7 @@
     "min_cp": 100,
     "max_cp": 1200,
     "allow_legendaries": false,
+    "gen2_enabled": false,
     "gen2_share": 0.3,
     "realistic_2016": true,
     "hourly_spawn_points": true,
@@ -450,7 +434,7 @@
     "biome_size": 12,
     "nests": true,
     "park_nest_share": 0.67,
-    "nest_chance": 0.75,
+    "nest_chance": 0.6,
     "nest_radius_m": 150,
     "nest_min_area_m2": 10000,
     "region_nests": false,
@@ -462,6 +446,11 @@
   "eggs": {
     "max_eggs": 9,
     "hatch_xp": 200,
+    "hatch_xp_by_km": {
+      "2": 200,
+      "5": 500,
+      "10": 1000
+    },
     "drop_chance": 0.35,
     "tier_weights": {
       "2": 60,
@@ -477,9 +466,9 @@
   },
   "anticheat": {
     "enabled": true,
-    "spin_max_mph": 35,
-    "catch_max_mph": 35,
-    "walk_max_mph": 15
+    "spin_max_mph": 25,
+    "catch_max_mph": 25,
+    "walk_max_mph": 6.5
   },
   "launcher": {
     "min_build": 0,
@@ -489,15 +478,15 @@
     "lucky_egg_minutes": 30,
     "incense_minutes": 30,
     "incense_extra_spawns": 6,
-    "incense_spawn_seconds": 30,
-    "incense_spawn_life_seconds": 30,
+    "incense_spawn_seconds": 60,
+    "incense_spawn_life_seconds": 180,
     "incense_spawn_distance_m": 5,
-    "incense_walk_m": 25,
-    "incense_still_seconds": 60,
+    "incense_walk_m": 200,
+    "incense_still_seconds": 300,
     "lure_minutes": 30,
     "lure_extra_spawns": 4,
-    "lure_pokemon_seconds": 90,
-    "lure_stacks": true,
+    "lure_pokemon_seconds": 180,
+    "lure_stacks": false,
     "lure_max_minutes": 180
   },
   "pokemon": {
@@ -515,102 +504,11 @@
     "special_damage": 30,
     "defender_damage": 8,
     "train_xp": 50,
+    "train_xp_2016": true,
     "battle_xp": 100,
-    "gym_win_xp": 150,
+    "gym_win_xp": 50,
     "raid_xp": 1000,
     "attack_as_training": true
-  },
-  "raids": {
-    "boss_hp_multiplier": 10.0,
-    "boss_damage_multiplier": 0.15,
-    "respawn_minutes": 5.0,
-    "min_damage_percent": 3.0,
-    "catch_minutes": 10.0,
-    "raid_seconds": 180.0,
-    "countdown_seconds": 10.0,
-    "lobby_seconds": 120.0,
-    "pre_battle_ms": 1500.0,
-    "scheduled": true,
-    "window_minutes": 45.0,
-    "chance": 1.0,
-    "egg_minutes": 0.0,
-    "battle_minutes": 45.0,
-    "tier_weights": [
-      35,
-      25,
-      22,
-      13,
-      5
-    ],
-    "tier_hp": [
-      600,
-      1800,
-      3000,
-      7500,
-      12500
-    ],
-    "tier_cpm": [
-      0.61,
-      0.67,
-      0.73,
-      0.79,
-      0.79
-    ],
-    "tier_seconds": [
-      180,
-      180,
-      180,
-      180,
-      300
-    ],
-    "pools": {
-      "1": [
-        129,
-        1,
-        4,
-        7
-      ],
-      "2": [
-        89,
-        103,
-        110,
-        125,
-        126
-      ],
-      "3": [
-        59,
-        65,
-        68,
-        94,
-        134,
-        135,
-        136
-      ],
-      "4": [
-        3,
-        6,
-        9,
-        112,
-        131,
-        143
-      ],
-      "5": [
-        144,
-        145,
-        146
-      ]
-    },
-    "min_level": 5,
-    "max_lobby": 20,
-    "free_passes_per_day": 1,
-    "premium_pass_coins": 100,
-    "catch_balls": 6,
-    "catch_bonus_balls": 4,
-    "gym_control_balls": 2,
-    "team_bonus_balls": 3,
-    "candy_base": 2,
-    "next_group_seconds": 60.0,
-    "map_radius_m": 1500.0
   },
   "shiny": {
     "enabled": true,
@@ -635,16 +533,16 @@
   "daily": {
     "enabled": true,
     "catch_xp": 500,
-    "catch_dust": 500,
+    "catch_dust": 600,
     "catch7_xp": 2000,
-    "catch7_dust": 2000,
+    "catch7_dust": 2400,
     "catch7_items": {
       "2": 5
     },
     "spin_xp": 500,
-    "spin_dust": 500,
+    "spin_dust": 0,
     "spin7_xp": 2000,
-    "spin7_dust": 2000,
+    "spin7_dust": 0,
     "spin7_items": {
       "2": 5,
       "101": 3
@@ -675,7 +573,7 @@
     "force": "",
     "boosts": true,
     "rainfx": {
-      "debug": true,
+      "hud": false,
       "count": 500,
       "area": 1.2,
       "fall": 1.0,
@@ -699,10 +597,36 @@
       "snow_alpha": 0.85,
       "wind_speed": 1.6,
       "wind_length": 0.15,
-      "wind_alpha": 0.22
+      "wind_alpha": 0.22,
+      "mist_fog": 1.0,
+      "mist_rain": 0.35,
+      "mist_snow": 0.45,
+      "mist_cloudy": 0.0,
+      "shade_rainy": 0.38,
+      "shade_snow": 0.16,
+      "shade_fog": 0.22,
+      "shade_cloudy": 0.24,
+      "shade_windy": 0.1,
+      "shade_partly_cloudy": 0.08,
+      "shade_night": 0.25,
+      "shade_distance": 0.3,
+      "fog_distance": 1.0
     },
     "tint": {
+      "version": 2,
       "enabled": true,
+      "night_amount": 1.3,
+      "night_light": 0.72,
+      "night_dark": {
+        "sunny": 1.0,
+        "clear": 1.0,
+        "partly_cloudy": 0.92,
+        "cloudy": 0.82,
+        "rainy": 0.68,
+        "snow": 0.95,
+        "fog": 0.82,
+        "windy": 0.92
+      },
       "sunny": {
         "ground": [
           "#FFE8A8",
@@ -713,6 +637,11 @@
           "#FFFFFF",
           0.0,
           1.0
+        ],
+        "catch": [
+          "#FFE8A8",
+          0.15,
+          1.04
         ]
       },
       "clear": {
@@ -722,6 +651,11 @@
           1.0
         ],
         "sky": [
+          "#FFFFFF",
+          0.0,
+          1.0
+        ],
+        "catch": [
           "#FFFFFF",
           0.0,
           1.0
@@ -737,6 +671,11 @@
           "#BAC7D6",
           0.25,
           1.0
+        ],
+        "catch": [
+          "#B8C7B8",
+          0.18,
+          0.97
         ]
       },
       "cloudy": {
@@ -749,30 +688,45 @@
           "#A8B5BF",
           0.6,
           0.95
+        ],
+        "catch": [
+          "#8FA399",
+          0.45,
+          0.92
         ]
       },
       "rainy": {
+        "ground": [
+          "#4D666B",
+          0.85,
+          0.5
+        ],
+        "sky": [
+          "#7D8A99",
+          0.75,
+          0.8
+        ],
+        "catch": [
+          "#5E8087",
+          0.7,
+          0.8
+        ]
+      },
+      "snow": {
         "ground": [
           "#5E8087",
           0.7,
           0.8
         ],
         "sky": [
-          "#7D8A99",
-          0.75,
-          0.8
-        ]
-      },
-      "snow": {
-        "ground": [
-          "#F2F7FF",
-          0.85,
-          1.25
-        ],
-        "sky": [
           "#D9E0EB",
           0.6,
           1.0
+        ],
+        "catch": [
+          "#F2F7FF",
+          0.85,
+          1.25
         ]
       },
       "fog": {
@@ -785,6 +739,11 @@
           "#D6DBDE",
           0.8,
           1.05
+        ],
+        "catch": [
+          "#C9D4D6",
+          0.55,
+          1.0
         ]
       },
       "windy": {
@@ -797,12 +756,17 @@
           "#CCD9E6",
           0.1,
           1.0
+        ],
+        "catch": [
+          "#C7D9B0",
+          0.12,
+          1.0
         ]
       }
     }
   },
   "radar": {
-    "cooldown_seconds": 20,
+    "cooldown_seconds": 0,
     "range_m": 500.0
   },
   "distances": {
@@ -817,6 +781,7 @@
     "run_tutorial": true,
     "tutorial_skip_starter": false,
     "max_level": 500,
+    "values_2016": true,
     "level_xp_step": 2000000,
     "level_xp_accel": 5000
   },

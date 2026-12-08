@@ -36,14 +36,43 @@ def _dirs():
     return [os.path.join(datadir.ensure(), "parks"), os.path.join(_HERE, "parks")]
 
 
+_has_parks = {}          # (path, mtime) -> world pack carries park tables
+
+
+def _world_with_parks():
+    """World packs that carry park outlines themselves (the launcher's on-device
+    OSM import writes them, and build_world_packs.py can embed a park pack): the
+    phone server gets real nests without a separate parks download."""
+    out = []
+    for p in sorted(glob.glob(os.path.join(datadir.ensure(), "world", "*.sqlite"))):
+        key = (p, _mtime(p))
+        hit = _has_parks.get(key)
+        if hit is None:
+            try:
+                c = sqlite3.connect(f"file:{pathname2url(p)}?mode=ro&immutable=1", uri=True)
+                try:
+                    hit = c.execute("SELECT 1 FROM sqlite_master WHERE name = 'park_cells'").fetchone() is not None
+                    hit = hit and c.execute("SELECT 1 FROM meta WHERE key = 'bbox'").fetchone() is not None
+                finally:
+                    c.close()
+            except sqlite3.Error:
+                hit = False
+            _has_parks[key] = hit
+        if hit:
+            out.append(p)
+    return out
+
+
 def paths():
     out, seen = [], set()
+    files = []
     for d in _dirs():
-        for p in sorted(glob.glob(os.path.join(d, "*.sqlite"))):
-            real = os.path.realpath(p)
-            if real not in seen:
-                seen.add(real)
-                out.append(p)
+        files += sorted(glob.glob(os.path.join(d, "*.sqlite")))
+    for p in files + _world_with_parks():
+        real = os.path.realpath(p)
+        if real not in seen:
+            seen.add(real)
+            out.append(p)
     return out
 
 

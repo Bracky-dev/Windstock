@@ -306,15 +306,6 @@ def _build_returns(reqs, username, log):
                 f"(total {world.current().COINS})")
     except Exception as e:
         log(f"   [gym] return check failed: {e}")
-    # Rewards from a raid this trainer helped win -- including ones whose battle
-    # was already over when the boss fell (raids.on_felled).
-    try:
-        import raids
-        for rw in raids.collect():
-            log(f"   [raid] paid tier-{rw.get('tier')} raid rewards: +{rw.get('xp')} XP, "
-                f"+{rw.get('candy')} candy, items {rw.get('items')}")
-    except Exception as e:
-        log(f"   [raid] reward payout failed: {e}")
     returns = []
     for rtype, msg in reqs:
         if rtype == P.RT.GET_PLAYER:
@@ -653,8 +644,15 @@ def _build_returns(reqs, username, log):
             log(f"      -> LEVEL_UP_REWARDS level {lvl}: "
                 + ("AWARDED_ALREADY (no popup)" if already else "SUCCESS, items granted"))
         elif rtype == P.RT.FORT_SEARCH:
-            fid, _, _ = P.parse_fort_request(msg)
+            fid, _plat, _plng = P.parse_fort_request(msg)
             import anticheat
+            import world
+            _why = P.fort_search_refusal(fid, _plat, _plng, username)
+            if _why:
+                returns.append(pb.Writer().uint(1, _why).to_bytes())
+                log(f"      -> FORT_SEARCH {fid!r} REFUSED "
+                    + ("(out of range / unknown stop)" if _why == 2 else "(cooldown)"))
+                continue
             if anticheat.too_fast(username, "spin"):
                 # FortSearchResult 3 = IN_COOLDOWN_PERIOD: "try again later", no items
                 returns.append(pb.Writer().uint(1, 3).to_bytes())
@@ -679,6 +677,8 @@ def _build_returns(reqs, username, log):
         elif rtype == P.RT.ENCOUNTER:
             eid = P.parse_encounter(msg)
             returns.append(P.build_encounter_response(eid, int(time.time() * 1000)))
+            import research as _rs
+            _rs.reward_seen(username, eid)          # research reward: never left on the map
             import world
             s = world.get_spawn(eid)
             if s:

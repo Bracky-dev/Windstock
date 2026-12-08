@@ -209,11 +209,6 @@ class Handler(BaseHTTPRequestHandler):
                 import gymv2
                 status, headers, out = gymv2.handle(method, path, query, self.headers,
                                                     body, log, client_ip)
-            elif path.startswith("/raid"):
-                # The windstock tweak's raid screens (lobby / HUD / results).
-                import raidlobby
-                status, headers, out = raidlobby.handle(method, path, query, self.headers,
-                                                        body, log, client_ip)
             elif "niantic" in host or path.startswith("/plfe"):
                 status, headers, out = rpc.handle(method, path, query,
                                                   self.headers, body, log)

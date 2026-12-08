@@ -91,8 +91,9 @@ ITEM_POTION = 101
 ITEM_REVIVE = 201
 ITEM_RAZZ_BERRY = 701
 
-_STARTING_BAG = {ITEM_POKE_BALL: 50, ITEM_GREAT_BALL: 20,
-                 ITEM_POTION: 20, ITEM_REVIVE: 10, ITEM_RAZZ_BERRY: 20}
+# The 2016 starting kit: 50 Poke Balls and 2 Incense (plus the unlimited
+# Incubator, see INCUBATORS). Potions, Revives and berries come with levels.
+_STARTING_BAG = {ITEM_POKE_BALL: 50, 401: 2}
 
 # Real 2016 XP thresholds (PlayerLevelSettings.required_experience). These are
 # the genuine 40 and are never generated -- levels 1-40 must cost exactly what
@@ -744,16 +745,7 @@ def spin_cooldown(fort_id):
             SPIN_COOLDOWNS.pop(key, None)
             return 0
         return until
-# "Raid" mode: one boss standing in EVERY gym, shared by all accounts. 0.29 has
-# no raid support at all, so this fakes it with the pieces the client does have --
-# a gym defender under the trainer name "raid" that becomes a catchable wild
-# Pokemon at your feet the moment you knock it out.
-RAID = {"on": False, "pokemon_id": 150, "cp": 3000, "trainer": "raid"}
-RAID_FILE = os.path.join(HERE, "raid.json")
 BONUS_SPAWNS = {}                  # username -> [ {eid,pid,cp,lat,lng,expires_ms} ]
-# Multiplayer raids: ONE shared HP pool per gym's boss, hit by every trainer.
-# fort_id -> {key, hp, max, down_until, damage: {username: total}}
-RAID_BOSSES = {}
 PLAYER_LOC = {}                    # username -> (lat, lng), last reported position
 _MAX_SPAWNS = 4000
 
@@ -1189,14 +1181,6 @@ def set_avatar(look):
     return dict(p.AVATAR)
 
 
-def add_coins(n):
-    p = current()
-    with _lock:
-        p.COINS = max(0, p.COINS + n)
-    p.save()
-    return p.COINS
-
-
 def level_claimed(level):
     with _lock:
         return int(level) in current().CLAIMED_LEVELS
@@ -1344,6 +1328,15 @@ def _site_login(email, password, ip):
         if p.PW != siteaccounts.PW_MARK:
             p.PW = siteaccounts.PW_MARK
             p.save()
+        if not p.CODENAME:
+            # No name picked in game yet: use the website's game username (or the
+            # one typed at login), never the "ws" + 8 hex storage handle.
+            picked = siteaccounts.NAMES.get(handle) or (
+                "" if "@" in email or siteaccounts.HANDLE_RE.match(email) else email)
+            if picked:
+                with _lock:
+                    p.CODENAME = picked[:60]
+                p.save()
         why = _phone_gate(p)
         if why:
             return False, why, handle
@@ -1822,7 +1815,10 @@ def check_hatches(pick_species):
                         i["uses"] -= 1
             # A basic incubator on its last use breaks, as in the real game.
             p.INCUBATORS = [i for i in p.INCUBATORS if i.get("uses", -1) != 0]
-            xp = _cfg.get("eggs", "hatch_xp", cast=int)
+            # 2016: 200 / 500 / 1,000 XP for a 2 / 5 / 10 km egg (eggs.hatch_xp_by_km);
+            # eggs.hatch_xp is the fallback for a tier the table doesn't list.
+            _by = _cfg.get("eggs", "hatch_xp_by_km") or {}
+            xp = int(_by.get(str(int(tier)), _cfg.get("eggs", "hatch_xp", cast=int)))
             candy = 2 + int(tier)
             dust = int(tier) * 100
             rec = {"uid": uid, "pokemon_id": pid, "cp": cp, "km": tier,
@@ -2129,7 +2125,7 @@ def spend_coins(n):
 def add_coins(n):
     p = current()
     with _lock:
-        p.COINS += int(n)
+        p.COINS = max(0, p.COINS + int(n))
         out = p.COINS
     p.save()
     return out
@@ -2278,10 +2274,6 @@ def pokemon_full():
     return len(p.CAUGHT) + len(p.EGGS) >= p.MAX_POKEMON
 
 
-def bag_count():
-    return sum(current().BAG.values())
-
-
 def bag_full():
     return bag_count() >= current().MAX_ITEMS
 
@@ -2296,19 +2288,6 @@ def _stable_uid(*parts):
     and a battle started before a restart could no longer find its defender."""
     h = hashlib.blake2b(repr(parts).encode("utf-8"), digest_size=8).digest()
     return (int.from_bytes(h, "big") & 0x3FFFFFFFFFFFFFFF) | 1
-
-
-def _raid_member(fort_id):
-    """The boss that stands in every gym while raid mode is on. Its uid is derived
-    from the fort so it is stable per gym and never collides with a real Pokemon."""
-    uid = _stable_uid("raid", fort_id)
-    return {"uid": uid, "pokemon_id": int(RAID["pokemon_id"]),
-            "cp": int(RAID["cp"]), "trainer": RAID.get("trainer", "raid"),
-            "team": 0, "raid": True, "deployed_ms": int(time.time() * 1000)}
-
-
-def is_raid_uid(fort_id, uid):
-    return RAID["on"] and _raid_member(fort_id)["uid"] == uid
 
 
 # Gyms nobody holds used to be EMPTY, and an empty gym cannot be fought:
@@ -2382,16 +2361,7 @@ def ensure_npc_defenders(fort_id):
 
 def gym_members(fort_id):
     with _lock:
-        if RAID["on"]:
-            # The boss REPLACES whatever was defending. Real defenders were sent
-            # home when raid mode was switched on, so nothing is lost.
-            return [_raid_member(fort_id)]
-    # A scheduled raid (raids.py): while its boss is out it stands in for the
-    # defenders, who stay in GYMS and are back when the raid ends.
-    import raids
-    boss = raids.boss_member(fort_id)
-    if boss:
-        return [boss]
+        pass
     import gymv2
     with _lock:
         real = GYMS.get(fort_id)
@@ -2399,105 +2369,6 @@ def gym_members(fort_id):
             # Gym v2: every 0.35 message sees a defender at today's CP (motivation).
             return [gymv2.view_member(m) for m in real] if gymv2.on() else list(real)
     return _npc_members(fort_id)      # outside the lock: reads settings
-
-
-def load_raid():
-    global RAID
-    try:
-        with open(RAID_FILE, "r", encoding="utf-8") as fh:
-            d = json.load(fh)
-        RAID.update({"on": bool(d.get("on", False)),
-                     "pokemon_id": int(d.get("pokemon_id", 150) or 150),
-                     "cp": int(d.get("cp", 3000) or 3000),
-                     "trainer": str(d.get("trainer", "raid") or "raid")})
-    except (OSError, ValueError, TypeError):
-        pass
-    return dict(RAID)
-
-
-def save_raid():
-    try:
-        tmp = RAID_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(RAID, fh, indent=1)
-        os.replace(tmp, RAID_FILE)
-    except OSError:
-        pass
-
-
-def set_raid(on=None, pokemon_id=None, cp=None, trainer=None):
-    """Turn raid mode on/off. Switching it ON sends every deployed Pokemon home
-    first, so nobody loses a defender to the boss taking its place."""
-    sent_home = 0
-    with _lock:
-        if on is not None:
-            RAID["on"] = bool(on)
-        if pokemon_id is not None:
-            RAID["pokemon_id"] = max(1, min(151, int(pokemon_id)))
-        if cp is not None:
-            RAID["cp"] = max(10, min(9999, int(cp)))
-        if trainer is not None:
-            RAID["trainer"] = str(trainer)[:16] or "raid"
-        RAID_BOSSES.clear()            # any change starts every boss fresh at full HP
-        if RAID["on"]:
-            sent_home = sum(len(v) for v in GYMS.values())
-            GYMS.clear()
-            PRESTIGE.clear()
-    save_gyms()
-    save_raid()
-    return dict(RAID), sent_home
-
-
-def raid():
-    with _lock:
-        return dict(RAID)
-
-
-def raid_boss_state(fort_id, max_hp, now_ms, boss=None):
-    """The shared HP of one gym's raid boss -- every trainer fights the same pool.
-    Returns {hp, max, down_until}. A knocked-out boss comes back at full HP once its
-    respawn time has passed, or straight away if the boss/CP was changed. `boss` is
-    the raid member (a scheduled raid); without it the World Manager raid is used."""
-    if boss:
-        key = (int(boss["pokemon_id"]), int(boss["cp"]), int(boss["uid"]), int(max_hp))
-    else:
-        key = (int(RAID["pokemon_id"]), int(RAID["cp"]), int(max_hp))
-    with _lock:
-        s = RAID_BOSSES.get(fort_id)
-        if s is None or s["key"] != key or (s["down_until"] and now_ms >= s["down_until"]):
-            s = {"key": key, "hp": int(max_hp), "max": int(max_hp),
-                 "down_until": 0, "damage": {}}
-            RAID_BOSSES[fort_id] = s
-        return {"hp": s["hp"], "max": s["max"], "down_until": s["down_until"]}
-
-
-def raid_hit(fort_id, username, damage, now_ms, respawn_ms):
-    """Apply one trainer's damage to a gym's shared boss. Returns
-    (hp_left, felled_now, {username: damage}). felled_now is True only for the
-    request that lands the final blow, so the group is rewarded exactly once."""
-    with _lock:
-        s = RAID_BOSSES.get(fort_id)
-        if s is None:
-            return 0, False, {}
-        if s["hp"] <= 0:
-            return 0, False, dict(s["damage"])
-        # Only the HP the boss actually had left counts -- an overkill finishing blow
-        # mustn't outscore the trainers who did the real work.
-        d = min(max(0, int(damage)), s["hp"])
-        if d:
-            s["damage"][username] = s["damage"].get(username, 0) + d
-            s["hp"] = max(0, s["hp"] - d)
-        if s["hp"] == 0:
-            s["down_until"] = int(now_ms) + int(respawn_ms)
-            return 0, True, dict(s["damage"])
-        return s["hp"], False, dict(s["damage"])
-
-
-def raid_bosses():
-    """Live boss HP per gym, for the World Manager."""
-    with _lock:
-        return {f: {"hp": s["hp"], "max": s["max"], "down_until": s["down_until"],
-                    "trainers": len(s["damage"])} for f, s in RAID_BOSSES.items()}
 
 
 def set_player_location(lat, lng, username=None):
@@ -2710,11 +2581,32 @@ def gym_capacity(fort_id):
     return gym_level(fort_id)
 
 
-def prestige_for_defeat(atk_cp, def_cp):
-    """Prestige swing for beating one defender. Scales with the CP you were up
-    against, so toppling a stronger Pokemon is worth more (2016 behaviour)."""
+def prestige_for_defeat(atk_cp, def_cp, friendly=True):
+    """Prestige swing for beating one defender, the late-2016 numbers ("Pogo in
+    2016" PDF, Gyms; after the Dec 2016 reversal of the training cut):
+      training  500 x (defender CP / attacker CP), max 1000, when your CP is at or
+                below the defender's; else 310 x ratio - 55, at least 100.
+      attacking 1000 per defender (the extra 1000 for the last one is added by
+                the caller, see GYM_CLEAR_BONUS)."""
+    if not friendly:
+        return 1000
     ratio = (int(def_cp or 0) or 1) / max(1, int(atk_cp or 0) or 1)
-    return int(max(400, min(2500, 800 * (0.4 + ratio))))
+    if int(atk_cp or 0) <= int(def_cp or 0):
+        return int(min(1000, 500 * ratio))
+    return int(max(100, 310 * ratio - 55))
+
+
+def training_xp(atk_cp, def_cp):
+    """XP for beating one defender while training (2016): 50 x ratio, max 100, at or
+    below the defender's CP; else 31 x ratio - 5, at least 10."""
+    ratio = (int(def_cp or 0) or 1) / max(1, int(atk_cp or 0) or 1)
+    if int(atk_cp or 0) <= int(def_cp or 0):
+        return int(min(100, 50 * ratio))
+    return int(max(10, 31 * ratio - 5))
+
+
+GYM_CLEAR_BONUS = 1000      # prestige off for beating every defender (Nov 7, 2016)
+GYM_CLAIM_PRESTIGE = 2000   # placing into an empty gym
 
 
 def add_prestige(fort_id, delta):
@@ -2798,8 +2690,6 @@ def deploy(fort_id, uid, trainer=None, team=None):
         return False, "no team"
     # A gym still held by (virtual) rivals, or standing in for a raid boss, is not
     # an empty slot: claiming it would have made the rivals vanish under you.
-    if RAID["on"]:
-        return False, "held by another team"
     rivals = not GYMS.get(fort_id) and _npc_members(fort_id)
     if rivals:
         return False, "held by another team"
@@ -2825,6 +2715,9 @@ def deploy(fort_id, uid, trainer=None, team=None):
         # inline because we already hold _lock here.
         elif len(members) >= _level_for(int(PRESTIGE.get(fort_id, 0))):
             return False, "gym full"
+        if not members and not gymv2.on():
+            # Claiming an empty gym: +2,000 prestige (2016), so it opens at level 2.
+            PRESTIGE[fort_id] = max(int(PRESTIGE.get(fort_id, 0)), GYM_CLAIM_PRESTIGE)
         members.append({"uid": uid, "pokemon_id": c["pokemon_id"], "cp": c["cp"],
                         "trainer": trainer, "team": team, "owner": p.username,
                         "level": level,     # shown on the gym screen when offline
@@ -3130,7 +3023,6 @@ def repair_duplicate_uids():
 
 
 load_gyms()
-load_raid()
 load_lures()
 try:
     repair_duplicate_uids()

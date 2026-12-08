@@ -24,7 +24,7 @@ fi
 # the website's GAME_KEY. Copied over once, if the website on this box has one.
 SITE_ENV=/opt/windstock-site/.env
 if ! grep -q '^SITE_GAME_KEY=' /etc/windbot.env && [ -f "$SITE_ENV" ]; then
-  KEY="$(grep '^GAME_KEY=' "$SITE_ENV" | tail -1 | cut -d= -f2-)"
+  KEY="$(grep -E '^(SITE_)?GAME_KEY=' "$SITE_ENV" | tail -1 | cut -d= -f2-)"
   if [ -n "$KEY" ]; then
     echo "SITE_GAME_KEY=$KEY" >> /etc/windbot.env
     echo "==> trading switched on (SITE_GAME_KEY from the website)"
@@ -34,6 +34,10 @@ fi
 # Its own root-owned copy: the bot's throwaway user can't read /opt/pogo and shouldn't.
 install -d -m 755 /opt/windbot
 install -m 644 "$HERE/windbot.py" /opt/windbot/windbot.py
+# What its AI looks things up in (build_knowledge.py makes it).
+[ -f "$HERE/windbot_knowledge.md" ] && install -m 644 "$HERE/windbot_knowledge.md" /opt/windbot/windbot_knowledge.md
+# The word filter it shares with the game's trade chat.
+[ -f "$HERE/../chat_filter.py" ] && install -m 644 "$HERE/../chat_filter.py" /opt/windbot/chat_filter.py
 install -m 644 "$HERE/windbot.service" /etc/systemd/system/windbot.service
 systemctl daemon-reload
 systemctl enable windbot >/dev/null 2>&1

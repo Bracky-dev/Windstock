@@ -29,9 +29,9 @@ DEFAULTS = {
         "xp_per_catch": 100,
         "candy_per_catch": 3,
         "stardust_per_catch": 100,
-        "xp_nice_throw": 500,
-        "xp_great_throw": 1000,
-        "xp_excellent_throw": 2000,
+        "xp_nice_throw": 10,         # 2016: Nice 10, Great 50, Excellent 100, Curveball 10
+        "xp_great_throw": 50,
+        "xp_excellent_throw": 100,
         "xp_curveball": 10,
         "xp_new_species": 500,      # first catch/hatch of a species (2016 value)
         # Ditto hides as a common Pokemon (Nov 2016: Pidgey, Rattata, Zubat,
@@ -39,6 +39,11 @@ DEFAULTS = {
         "ditto_chance": 0.02,
         "ditto_disguises": [16, 19, 41, 129],
         "fast_catch": False,        # true = one throw, one wobble, no escapes
+        # true = the 2016 catch formula: each species' own capture and flee rate from
+        # the game master, scaled by its level (Pidgey easy, Dragonite 4%, Abra flees
+        # 99% of break-outs). base_catch_rate / flee_chance / razz_flee_mult are then
+        # unused. false = the older Windstock curve below.
+        "formula_2016": True,
         "base_catch_rate": 0.55,    # chance a Poke Ball holds a weak Pokemon
         "flee_chance": 0.12,        # chance it runs off after breaking out
         "razz_capture_mult": 1.8,   # how much a Razz Berry helps
@@ -139,7 +144,7 @@ DEFAULTS = {
         # heal back to full if it is left alone (0 = never heals).
         "defender_heal_minutes": 30,
         "defender_coins": 20,
-        "max_defenders": 6,
+        "max_defenders": 10,          # 2016: a level-10 gym held 10
         # Rival defenders for gyms nobody holds. Without them a gym is EMPTY,
         # and an empty gym cannot be battled at all -- the client only offers
         # to deploy into it, which is why gym battles did nothing on a fresh
@@ -212,8 +217,11 @@ DEFAULTS = {
         "min_cp": 100,
         "max_cp": 1200,
         "allow_legendaries": False,
-        # Gen 2 test: share of wild spawns that are the Gen 2 test species (Chikorita,
-        # #152) while its model bundle (pm0152) is installed in the assets folder.
+        # Generation 2 (#152-251). OFF by default: Gen 2 is still experimental. On =
+        # Gen 2 spawns, Pokedex slots and eggs while its model bundles are installed.
+        # (The launcher's Server tab has a switch for this.)
+        "gen2_enabled": False,
+        # Share of wild spawns that are Gen 2 while gen2_enabled is on.
         "gen2_share": 0.3,
         # true = spawn exactly like 2016: real per-species rates (Pidgey ~16% ...
         # Lapras 0.006%, no wild Ditto/legendaries), regionals on their own
@@ -281,7 +289,8 @@ DEFAULTS = {
     },
     "eggs": {
         "max_eggs": 9,              # egg bag size
-        "hatch_xp": 200,            # XP for hatching any egg (2016 value)
+        "hatch_xp": 200,            # fallback XP for hatching an egg
+        "hatch_xp_by_km": {"2": 200, "5": 500, "10": 1000},   # 2016 hatch XP by egg
         "drop_chance": 0.35,        # chance a PokeStop spin gives an egg
         # How often each egg tier drops (relative weights), and what can hatch from
         # each. Empty species list = the built-in pool for that tier.
@@ -303,9 +312,9 @@ DEFAULTS = {
         "enabled": True,
         # the speed lock: above these, spins fail, catches break free and walked
         # distance (eggs, km) doesn't count. 0 = no limit. Spoofers are exempt (marked).
-        "spin_max_mph": 35,
-        "catch_max_mph": 35,
-        "walk_max_mph": 15,
+        "spin_max_mph": 25,          # 2016 PokeStop lock: reported 18-30 mph
+        "catch_max_mph": 25,         # 2016: spawns hidden at ~25 mph
+        "walk_max_mph": 6.5,         # 2016 egg distance cap ~10.5 km/h
     },
     # The launcher a player needs for the public server. 0 = any launcher. Above the
     # tunnel's LAUNCHER_BUILD (tunnel.py), older launchers are told to update, with a
@@ -318,19 +327,19 @@ DEFAULTS = {
         "lucky_egg_minutes": 30,    # double XP while it burns
         "incense_minutes": 30,      # extra wild Pokemon around you
         "incense_extra_spawns": 6,  # (unused since 2026-09-25: see incense_spawn_seconds)
-        "incense_spawn_seconds": 30,       # a burning Incense brings one Pokemon this often
+        "incense_spawn_seconds": 60,       # a burning Incense brings one Pokemon this often
         "incense_spawn_life_seconds": 30,  # ...and each one flees this long after it appears
         "incense_spawn_distance_m": 5,     # ...within this many metres of the trainer
-        "incense_walk_m": 25,              # ...once you have walked this far since the
+        "incense_walk_m": 200,              # ...once you have walked this far since the
                                            # last one (0 = no walking needed)
-        "incense_still_seconds": 60,       # ...or, standing still, one this often
+        "incense_still_seconds": 300,       # ...or, standing still, one this often
                                            # (0 = walking only)
         "lure_minutes": 30,         # a Lure on a PokeStop
         "lure_extra_spawns": 4,     # extra Pokemon around a lured stop
-        "lure_pokemon_seconds": 90, # the Pokemon sitting ON a lured stop changes this often
+        "lure_pokemon_seconds": 180,   # 2016: ~1 Pokemon every 3 min, 10 per Lure # the Pokemon sitting ON a lured stop changes this often
         # true = luring an already-lured stop ADDS its time instead of being refused,
         # so a group can keep one stop lit all day ("lure party").
-        "lure_stacks": True,
+        "lure_stacks": False,
         "lure_max_minutes": 180,    # ...up to this much banked time
     },
     "pokemon": {
@@ -356,8 +365,11 @@ DEFAULTS = {
         # 2016 XP: per defender you beat -- 50 training your own team's gym, 100
         # attacking someone else's -- plus 150 for taking the whole gym down.
         "train_xp": 50,
+        # true = training XP follows the researched 2016 formula: 50 x (defender CP /
+        # your CP), max 100, at or below its CP; 31 x ratio - 5 (min 10) above it.
+        "train_xp_2016": True,
         "battle_xp": 100,
-        "gym_win_xp": 150,
+        "gym_win_xp": 50,            # 2016: +50 for beating every defender
         "raid_xp": 1000,            # beating a raid boss (raids weren't in 2016)
         # This client (measured) only enters combat for TRAINING-type gym battles;
         # a NORMAL (attack an enemy gym) battle opens then freezes -- you can't
@@ -365,47 +377,6 @@ DEFAULTS = {
         # (you still take the gym on victory). Turn off if enemy battles ever start
         # working natively.
         "attack_as_training": True,
-    },
-    "raids": {
-        "boss_hp_multiplier": 10.0,
-        "boss_damage_multiplier": 0.15,
-        "respawn_minutes": 5.0,
-        "min_damage_percent": 3.0,
-        "catch_minutes": 10.0,
-        "raid_seconds": 180.0,
-        "countdown_seconds": 10.0,
-        "lobby_seconds": 120.0,     # 0.71 join window: the battle starts when it runs out
-        "pre_battle_ms": 1500.0,    # 0.71 RaidLobbyGuiController.preBattleBufferTimeMs
-        # Scheduled raids (raids.py, 0.71 rules): eggs appear at gyms on their own.
-        # Off by default -- a hatched boss replaces the gym's defenders for EVERY
-        # player, and only the raids build of the tweak draws lobbies and eggs.
-        "scheduled": False,
-        "window_minutes": 180.0,    # each gym rolls once per window...
-        "chance": 0.15,             # ...and hosts a raid with this chance
-        "egg_minutes": 60.0,        # egg on the gym before it hatches (0.71: 1 h)
-        "battle_minutes": 45.0,     # boss stays this long after hatching
-        "tier_weights": [35, 25, 22, 13, 5],
-        "tier_hp": [600, 1800, 3000, 7500, 12500],          # 0.71 boss HP per tier
-        "tier_cpm": [0.61, 0.67, 0.73, 0.79, 0.79],         # 0.71 boss CP multiplier
-        "tier_seconds": [180, 180, 180, 180, 300],          # time to beat the boss
-        "pools": {
-            "1": [129, 1, 4, 7],
-            "2": [89, 103, 110, 125, 126],
-            "3": [59, 65, 68, 94, 134, 135, 136],
-            "4": [3, 6, 9, 112, 131, 143],
-            "5": [144, 145, 146],
-        },
-        "min_level": 5,             # GymBattleSettings.minimum_raid_player_level
-        "max_lobby": 20,
-        "free_passes_per_day": 1,
-        "premium_pass_coins": 100,
-        "catch_balls": 6,           # balls for the bonus catch...
-        "catch_bonus_balls": 4,     # ...plus up to this many more for top damage
-        "gym_control_balls": 2,     # 0.71 gym-ownership bonus: your team holds the gym
-        "team_bonus_balls": 3,      # 0.71 team-contribution bonus x your team's damage share
-        "candy_base": 2,            # candy of the boss species: base + tier
-        "next_group_seconds": 60.0, # a beaten scheduled boss is back for the next group
-        "map_radius_m": 1500.0,     # /raid/map lists raids at gyms this close
     },
     "shiny": {
         "enabled": True,
@@ -433,14 +404,14 @@ DEFAULTS = {
     "daily": {
         "enabled": True,
         "catch_xp": 500,
-        "catch_dust": 500,
+        "catch_dust": 600,
         "catch7_xp": 2000,
-        "catch7_dust": 2000,
+        "catch7_dust": 2400,
         "catch7_items": {"2": 5},
         "spin_xp": 500,
-        "spin_dust": 500,
+        "spin_dust": 0,              # 2016: the first spin gave XP + items, no Stardust
         "spin7_xp": 2000,
-        "spin7_dust": 2000,
+        "spin7_dust": 0,
         "spin7_items": {"2": 5, "101": 3},
         # PokeCoins for the first catch / first spin of the day (and every 7th day)
         "catch_coins": 5,
@@ -575,6 +546,9 @@ DEFAULTS = {
         # grind (500 is supported). Levels 1-40 always use the genuine 2016 XP
         # table -- anything above is generated, see world.LEVEL_XP.
         "max_level": 40,
+        # Set once the "Pogo in 2016" numbers (VALUES_2016 below) have been applied
+        # to this settings.json. Delete it to apply them again.
+        "values_2016": True,
         # Shape of the generated curve past 40:
         #   xp(L) = xp(40) + step*(L-40) + accel*(L-40)^2
         # The defaults land level 500 at ~1.998 billion XP, just under the
@@ -804,24 +778,6 @@ _README = [
     "   gym_win_xp ........... extra XP for taking down a whole Gym",
     "   raid_xp .............. XP for beating a raid boss",
     "",
-    "raids:  (Raid mode in the World Manager -- multiplayer bosses)",
-    "   boss_hp_multiplier ... the boss has this many times its normal HP, in ONE",
-    "                          pool shared by every trainer fighting it",
-    "   boss_damage_multiplier  the boss's counter-attacks do this fraction of their",
-    "                          normal damage (1.0 = full; a CP 9999 boss one-shots",
-    "                          most Pokemon at full strength)",
-    "   respawn_minutes ...... after it falls, the gym's boss comes back at full HP",
-    "                          this many minutes later",
-    "   min_damage_percent ... share of the boss's HP a trainer must deal to get",
-    "                          the catch (stops a single last-second tap counting)",
-    "   catch_minutes ........ how long the dropped boss stays catchable",
-    "   raid_seconds ......... raid timer shown on the raid screen; when it runs out",
-    "                          the raid fails and the boss heals to full",
-    "   countdown_seconds .... lobby countdown after someone presses Start",
-    "   lobby_seconds ........ 0.71 join window: opens when the first trainer joins,",
-    "                          and the battle starts by itself when it runs out",
-    "   pre_battle_ms ........ pause between the join window and the fight (0.71: 1500)",
-    "",
     "shiny:  (shiny Pokemon -- only species with a shiny model, see make_shiny_bundle.py)",
     "   enabled .............. false = no shinies",
     "   rate ................. chance a spawn is shiny (0.0022 = ~1 in 450). Decided ONCE",
@@ -939,8 +895,36 @@ _lock = threading.Lock()
 _cache = {"mtime": None, "data": None, "checked": 0.0}
 
 
+# The numbers from the "Pogo in 2016" research (2026-11-14). A settings.json written
+# before then gets these once (progression.values_2016 marks it done); after that
+# they are ordinary settings again.
+VALUES_2016 = {
+    "catching": ["formula_2016", "xp_nice_throw", "xp_great_throw", "xp_excellent_throw", "xp_curveball",
+                 "xp_new_species"],
+    "gyms": ["max_defenders", "defender_bonus_coins", "defender_bonus_stardust",
+             "defender_bonus_max_gyms", "defender_bonus_cooldown_hours"],
+    "eggs": ["hatch_xp_by_km"],
+    "battles": ["train_xp_2016", "battle_xp", "gym_win_xp"],
+    "anticheat": ["spin_max_mph", "catch_max_mph", "walk_max_mph"],
+    "boosts": ["incense_minutes", "incense_spawn_seconds", "incense_walk_m",
+               "incense_still_seconds", "lure_minutes", "lure_pokemon_seconds", "lure_stacks"],
+    "daily": ["catch_xp", "catch_dust", "catch7_xp", "catch7_dust", "spin_xp", "spin_dust",
+              "spin7_xp", "spin7_dust"],
+}
+
+
 def _merged(user):
     out = {k: dict(v) for k, v in DEFAULTS.items()}
+    if isinstance(user, dict) and user and not (user.get("progression") or {}).get("values_2016"):
+        user = {k: (dict(v) if isinstance(v, dict) else v) for k, v in user.items()}
+        for section, keys in VALUES_2016.items():
+            sec = user.get(section)
+            if isinstance(sec, dict):
+                for k in keys:
+                    sec.pop(k, None)        # back to the (2016) default
+        user.setdefault("progression", {})
+        if isinstance(user["progression"], dict):
+            user["progression"]["values_2016"] = True
     for section, vals in (user or {}).items():
         if section.startswith("_") or section not in out or not isinstance(vals, dict):
             continue
