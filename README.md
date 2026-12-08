@@ -1,6 +1,6 @@
 # Windstock: website
 
-Static pages and the small Node server behind windstock.org.
+The static pages behind windstock.org. Preview with `python3 serve.py`.
 
 Part of [Windstock](../../tree/main). Build outputs, keys and Niantic material are intentionally not included.
 

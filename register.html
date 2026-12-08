@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Register — Project Windstock</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/assets/profile.css">
+</head>
+<body>
+  <header id="site-header"></header>
+      <main class="pf-main">
+        <h1 class="pf-title">Join <em>Windstock.</em></h1>
+        <p class="pf-lede">One login for the website and the game.</p>
+        <div class="acct-grid">
+          <section class="pf-card pf-card-pad" id="discord-step">
+            <h2 class="acct-h">Continue with Discord</h2>
+            <p class="acct-note" style="margin:0 0 18px">Discord confirms it's really you. We only see your Discord name, never your password.</p>
+            <p class="acct-error" role="alert" id="discord-error"></p>
+            <a class="button button-primary" href="/api/account/discord/start"><span>Continue with Discord</span></a>
+            <p class="acct-note">Already registered? <a class="acct-link" href="/account">Sign in</a>.</p>
+          </section>
+          <form class="pf-card pf-card-pad" id="register-form" novalidate hidden>
+            <h2 class="acct-h">Pick your login</h2>
+            <p class="acct-note" style="margin:0 0 12px">Discord confirmed you. Choose what you'll type in the game.</p>
+            <label class="acct-field"><span>Game username (3 to 16 letters and numbers)</span><input name="gameName" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" minlength="3" maxlength="16" required></label>
+            <label class="acct-field"><span>Password (8+ characters)</span><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+            <p class="acct-error" role="alert"></p>
+            <p class="acct-note" style="margin:0 0 12px">By registering you agree to the <a class="acct-link" href="/terms">Terms of Service</a> and <a class="acct-link" href="/privacy">Privacy Policy</a>.</p>
+            <button class="button button-primary" type="submit"><span>Create account</span></button>
+          </form>
+        </div>
+      </main>
+  <footer id="site-footer"></footer>
+  <script src="/site.js"></script>
+  <script src="/assets/register.js"></script>
+</body>
+</html>

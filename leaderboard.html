@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Leaderboard — Project Windstock</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/assets/profile.css">
+</head>
+<body>
+  <header id="site-header"></header>
+      <main class="pf-main"><h1 class="pf-title"><em>Leaderboard.</em></h1>
+        <p class="pf-lede">Trainers who allow their public Windstock profile will appear here!</p>
+
+        <section class="pf-card" aria-label="Leaderboard">
+          <div class="lb-periods" role="tablist" aria-label="Period">
+            <button class="lb-period" type="button" role="tab" data-period="week" aria-selected="true">This week</button>
+            <button class="lb-period" type="button" role="tab" data-period="all" aria-selected="false">All time</button>
+            <span class="lb-reset" id="lb-reset"></span>
+          </div>
+          <div class="lb-tabs" role="tablist" aria-label="Rank by">
+            <button class="lb-tab" type="button" role="tab" data-by="caught" aria-selected="true">Most caught</button>
+            <button class="lb-tab" type="button" role="tab" data-by="spun" aria-selected="false">Most spun</button>
+            <button class="lb-tab" type="button" role="tab" data-by="walked" aria-selected="false">Most walked</button>
+            <button class="lb-tab" type="button" role="tab" data-by="level" aria-selected="false">Highest level</button>
+          </div>
+          <div class="lb-scroll">
+            <table class="lb-table">
+              <thead><tr><th>#</th><th>Trainer</th><th class="num" data-col="level">Level</th><th class="num" data-col="caught">Caught</th><th class="num" data-col="spun">Spun</th><th class="num" data-col="walked">Walked</th><th class="num lb-hide-sm">Updated</th></tr></thead>
+              <tbody id="lb-body"><tr><td colspan="7" class="lb-empty">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+        <p class="acct-note">Want to be on it,&nbsp;<a class="acct-link" href="/register">Register</a>!</p>
+      </main>
+  <footer id="site-footer"></footer>
+  <script src="/site.js"></script>
+  <script src="/assets/leaderboard.js"></script>
+</body>
+</html>

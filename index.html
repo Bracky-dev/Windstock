@@ -1,156 +1,121 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#f7f2e8" />
-  <meta name="description" content="Project Windstock is a private, offline Pokémon world: no accounts, no ads, no real-money purchases. Log in from the game with any trainer name and go catch 'em all." />
-  <meta property="og:site_name" content="Project Windstock" />
-  <meta property="og:title" content="Project Windstock — Private Offline Pokémon World" />
-  <meta property="og:description" content="A private passion-project Pokémon world. Log in from the game client with any trainer name — no password, no account." />
-  <meta property="og:type" content="website" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <link rel="icon" href="assets/favicon.png" type="image/png" />
-  <link rel="preload" as="image" href="assets/windstock-mark.png" />
-  <link rel="preload" as="image" href="assets/hero.jpg" />
-  <link rel="stylesheet" href="assets/styles.css" />
-  <link rel="stylesheet" href="assets/motion-safe.css" />
-  <script>
-    try {
-      if (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches) {
-        document.documentElement.classList.add("dark");
-      }
-    } catch (e) {}
-  </script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Project Windstock — Private Offline Pokémon Go Server</title>
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="wind-page">
-    <div class="min-h-screen bg-background text-foreground">
-      <header class="site-header sticky top-0 z-30 border-b border-border/60 bg-background/80 backdrop-blur">
-        <div class="site-nav mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-          <a class="brand flex items-center gap-2.5" href="index.html" aria-current="page">
-            <span class="brand-mark"><img src="assets/windstock-mark.png" alt="" width="32" height="32" /></span>
-            <span class="font-semibold tracking-tight">Project Windstock</span>
-          </a>
-          <nav class="flex items-center gap-5 text-xs uppercase tracking-[0.2em] text-muted-foreground" aria-label="Primary navigation">
-            <a class="nav-link" href="#world">The world</a>
-            <a class="nav-link events-link-static" href="events.html">Events</a>
-            <a class="nav-link" href="patcher.html">Patcher</a>
-            <a class="nav-link" href="invite.html">Join</a>
-            <a class="nav-link" href="status.html">Status</a>
-            <span class="nav-note hidden sm:inline">Private server</span>
-          </nav>
+  <header id="site-header"></header>
+  <main>
+    <section class="hero">
+      <div class="hero-orbit" aria-hidden="true">
+        <span class="orbit orbit-one"></span><span class="orbit orbit-two"></span><span class="orbit orbit-three"></span>
+        <span class="spark spark-one"></span><span class="spark spark-two"></span><span class="spark spark-three"></span>
+        <img src="/assets/windstock-cone.png" alt="" width="512" height="512">
+      </div>
+      <div class="wrap">
+        <h1>Project Windstock</h1>
+        <p>Your server, Your rules. Ready to play?</p>
+        <div class="row">
+          <a class="btn light" href="/downloads">↓ Get the game</a>
+          <a class="btn ghost" href="https://discord.gg/KbUsvQysM9">↗ Join the Discord</a>
         </div>
-      </header>
+      </div>
+    </section>
 
-      <main>
-        <section class="hero-section relative overflow-hidden border-b border-border/60">
-          <img src="assets/hero.jpg" alt="Mountain ridges at dawn" width="1536" height="1024" class="hero-image absolute inset-0 size-full object-cover" />
-          <div class="hero-wash absolute inset-0"></div>
-          <div class="hero-glow hero-glow-one" aria-hidden="true"></div>
-          <div class="hero-glow hero-glow-two" aria-hidden="true"></div>
-          <div class="wind-gust" aria-hidden="true"><span style="top: 26%; animation-delay: .1s"></span><span style="top: 43%; animation-delay: .28s"></span><span style="top: 67%; animation-delay: .46s"></span></div>
+    <section class="wrap narrow">
+      <h2>Two ways to play</h2>
+      <p>Android and iOS are live. No real-money purchases and no data collection. Project Windstock is a small, independent passion project made to bring back the good old days of the game.</p>
+      <h3>Windstock for Android</h3>
+      <p>The game itself, plus the Windstock launcher, the companion app that connects you to the server.</p>
+      <a class="btn outline" href="/downloads#android">↗ Learn more</a>
+      <h3>Windstock for iOS</h3>
+      <p>The Windstock launcher for iPhone and iPad, with the game built in.</p>
+      <a class="btn outline" href="/downloads#ios">↗ Learn more</a>
+    </section>
 
-          <div class="hero-content relative mx-auto max-w-6xl px-6">
-            <div class="hero-copy">
-              <div class="eyebrow-row">
-                <span class="eyebrow-dot"></span>
-                <p class="eyebrow">Invite-only beta · A world of your own</p>
-              </div>
-              <h1 class="hero-title">A little more <em>magic</em> in your day.</h1>
-              <p class="hero-lede">A private, offline Pokémon Go server for curious trainers, quiet adventures, and the joy of finding something rare around the corner.</p>
-              <div class="hero-actions">
-                <a class="button button-primary" href="#world"><span>Explore the world</span><span aria-hidden="true">↗</span></a>
-                <a class="button button-quiet" href="status.html">Check server status <span aria-hidden="true">→</span></a>
-              </div>
-              <div class="trust-row" aria-label="Project promises">
-                <span><strong>01</strong> No accounts</span>
-                <span><strong>02</strong> No ads, ever.</span>
-                <span><strong>03</strong> No in game purchases</span>
-              </div>
-            </div>
+    <section class="tint">
+      <div class="wrap"><h2 aria-label="Ready when you are, Trainer.">Ready when you are, <em class="name-cycle" aria-hidden="true">Trainer.</em></h2></div>
+    </section>
 
-            <div class="hero-orbit" aria-hidden="true">
-              <span class="orbit orbit-one"></span>
-              <span class="orbit orbit-two"></span>
-              <span class="orbit orbit-three"></span>
-              <span class="orbit-spark spark-one"></span>
-              <span class="orbit-spark spark-two"></span>
-              <span class="orbit-spark spark-three"></span>
-              <div class="hero-badge">
-                <span class="hero-badge-label">Windstock</span>
-                <span class="hero-badge-value">01</span>
-                <span class="hero-badge-caption">find your way</span>
-              </div>
-            </div>
-          </div>
-          <div class="scroll-cue" aria-hidden="true"><span></span><small>Scroll to discover</small></div>
-        </section>
+    <section>
+      <div class="wrap"><h2>Sneak Peek Inside!</h2></div>
+      <div class="marquee shots"><div class="track">
+        <img src="/assets/peek-launcher.jpg" alt="Windstock launcher" width="600" height="1298">
+        <img src="/assets/peek-wild.jpg" alt="A wild Eevee" width="600" height="1298">
+        <img src="/assets/peek-throw.jpg" alt="Throwing a Poké Ball" width="600" height="1298">
+        <img src="/assets/peek-details.jpg" alt="Eevee details" width="600" height="1298">
+        <img src="/assets/peek-shop.jpg" alt="The shop" width="600" height="1298">
+        <img src="/assets/peek-launcher.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-wild.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-throw.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-details.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-shop.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-launcher.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-wild.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-throw.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-details.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-shop.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-launcher.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-wild.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-throw.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-details.jpg" alt="" width="600" height="1298">
+        <img src="/assets/peek-shop.jpg" alt="" width="600" height="1298">
+      </div></div>
+    </section>
 
-        <section id="world" class="world-section mx-auto max-w-6xl px-6 py-16">
-          <div class="section-heading">
+    <section class="tiers-section wrap" aria-labelledby="tiers-title">
+          <div class="tiers-crossout">
+          <div class="tiers-heading">
             <div>
-              <p class="section-kicker">Your own pocket universe</p>
-              <h2 class="section-title">The world is waiting.</h2>
+              <p class="">Optional subscription tiers</p>
+              <h2 id="tiers-title" class="">Choose your tier</h2>
             </div>
-            <p class="section-intro">Built for the parts of Pokémon GO we still talk about: a walk with no destination, a lucky spawn, and the tiny thrill of a PokéStop just ahead.</p>
+            
           </div>
-
-          <div class="feature-grid mt-10">
-            <article class="feature-card feature-card-large feature-card-terrain">
-              <div class="feature-card-art terrain-art" aria-hidden="true"><span class="terrain-sun"></span><span class="terrain-hill terrain-hill-back"></span><span class="terrain-hill terrain-hill-front"></span><span class="terrain-path"></span></div>
-              <div class="feature-card-body"><span class="card-index">01 / 06</span><h3>Go where the map takes you.</h3><p>Wild Pokémon respond to the terrain around you — water, woods, city streets, and the changing light of day.</p><span class="card-arrow" aria-hidden="true">↗</span></div>
-            </article>
-            <article class="feature-card feature-card-coral">
-              <div class="feature-icon icon-ball" aria-hidden="true"><span></span></div>
-              <div class="feature-card-body"><span class="card-index">02 / 06</span><h3>Log in. Just like that.</h3><p>Choose any trainer name from the game. No password, no account, no ceremony.</p><span class="card-arrow" aria-hidden="true">↗</span></div>
-            </article>
-            <article class="feature-card feature-card-sage">
-              <div class="feature-icon icon-leaf" aria-hidden="true"><span></span><i></i></div>
-              <div class="feature-card-body"><span class="card-index">03 / 06</span><h3>Find your little places.</h3><p>Nests shift every few weeks. The places you return to become part of your story.</p><span class="card-arrow" aria-hidden="true">↗</span></div>
-            </article>
-            <article class="feature-card feature-card-blue">
-              <div class="feature-icon icon-egg" aria-hidden="true"><span></span></div>
-              <div class="feature-card-body"><span class="card-index">04 / 06</span><h3>Walk it out.</h3><p>Drop an egg in an incubator, head outside, and let the distance do its thing.</p><span class="card-arrow" aria-hidden="true">↗</span></div>
-            </article>
-            <article class="feature-card feature-card-ink">
-              <div class="feature-card-body"><span class="card-index">05 / 06</span><h3>Make your mark.</h3><p>Spin, battle, represent your team, and leave the map a little more yours than you found it.</p><span class="card-arrow" aria-hidden="true">↗</span></div>
-              <div class="ink-rings" aria-hidden="true"><span></span><span></span><span></span></div>
-            </article>
-            <article class="feature-card feature-card-sand">
-              <div class="feature-card-body"><span class="card-index">06 / 06</span><h3>Keep the good stuff.</h3><p>PokéCoins unlock useful things in the Shop — earned in-game, never charged to your card.</p><span class="card-arrow" aria-hidden="true">↗</span></div>
-              <div class="coin-stack" aria-hidden="true"><span></span><span></span><span></span></div>
-            </article>
+          <div class="tiers-stage">
+            <div class="tier-grid">
+              <article class="tier-card tier-card-explorer"><span class="tier-number">01</span><h3>Explorer</h3><p>The most basic thing ever, you get nothing but a go get the subscription tiers</p><strong>Free</strong></article>
+              <article class="tier-card tier-card-trainer"><span class="tier-number">02</span><h3>Trainer+</h3><p>More adventure, more wonder. The exact same thing as Explorer and Champion</p><strong>Probably $0</strong></article>
+              <article class="tier-card tier-card-champion"><span class="tier-number">03</span><h3>Champion</h3><p>A gold-plated excuse to say your rich</p><strong>Priceless</strong></article>
+            </div>
+          </div>
+          <div class="tier-scribble" aria-label="All features free, forever.">
+            <span class="scribble-line scribble-line-one"></span>
+            <span class="scribble-line scribble-line-two"></span>
+            <span class="scribble-line scribble-line-three"></span>
+            <span class="scribble-line scribble-line-four"></span>
+            <span class="scribble-line scribble-line-five"></span>
+            <span class="scribble-line scribble-line-six"></span>
+            <span class="scribble-line scribble-line-seven"></span>
+            <p>All features free, forever.</p>
+          </div>
           </div>
         </section>
 
-        <section class="manifesto-section border-y border-border/60">
-          <div class="manifesto-inner mx-auto max-w-6xl px-6">
-            <div class="manifesto-stamp" aria-hidden="true"><span>Since</span><strong>’16</strong><i>made for wandering</i></div>
-            <div class="manifesto-copy"><p class="section-kicker">The Windstock promise</p><h2>Less noise.<br /><em>More wonder.</em></h2><p>Your server, your rules. Windstock is a passion project built to bring back the feeling of discovery. No feeds to scroll. No pressure to spend. Just a world that rewards looking up.</p></div>
-            <div class="manifesto-list"><div><span>✳</span><p><strong>Be nice.</strong><br />This is a world we share.</p></div><div><span>✳</span><p><strong>Keep it here.</strong><br />No drama, just fun.</p></div><div><span>✳</span><p><strong>Progress follows you.</strong><br />Switch devices without starting over.</p></div></div>
-          </div>
-        </section>
-
-        <section class="closing-section mx-auto max-w-3xl px-6 py-24 text-center">
-          <div class="closing-mark" aria-hidden="true"><img src="assets/windstock-mark.png" alt="" width="52" height="52" /></div>
-          <p class="section-kicker">Fine print (very little of it)</p>
-          <h2>Ready when you are,<br /><em>Trainer.</em></h2>
-          <p class="closing-copy">No Niantic, no real-money purchases, and no data collection. Project Windstock is a small passion project for reviving the good old times.</p>
-          <a class="button button-primary" href="status.html">See if the world is online <span aria-hidden="true">↗</span></a>
-          <p class="closing-note">Happy catching — go catch 'em all!</p>
-        </section>
-      </main>
-
-      <footer class="site-footer border-t border-border/60">
-        <div class="footer-inner mx-auto flex max-w-6xl items-center justify-between px-6 py-8">
-          <div class="footer-brand"><img src="assets/windstock-mark.png" alt="" width="24" height="24" /><span>Project Windstock</span></div>
-          <p>Fan project · Not affiliated with Niantic or Nintendo.</p>
-        </div>
-      </footer>
-    </div>
-  </div>
-  <script src="assets/motion.js"></script>
+    <section class="wrap narrow faq" id="faq">
+      <h2>Questions and awsners!</h2>
+      <p>The questions I get asked the most, answered as clearly as I can.</p>
+      <details><summary>Is it really free?</summary><p>Yes. Every feature is free, and it will stay that way.</p></details>
+      <details><summary>Do I need an account?</summary><p>Yes, but it only takes a minute. <a href="/account">Register</a> with your email, a game username and a password, then sign in to the game with your username and password. Keep that password safe, do not give it to anybody!</p></details>
+      <details><summary>How do I get the game?</summary><p>Everything is on the <a href="/downloads">Downloads page</a>. On Android you install the game and the launcher straight from the .apk files. On iOS you sideload the launcher — the <a href="/downloads">install guide</a>&nbsp;can walk you through.</p></details>
+      <details><summary>What's a .p12 certificate, and where do I get one?</summary><p>It's the signing key that lets your iPhone run apps from outside the App Store. You don't usually need to find one yourself: with a free Apple ID, <a href="https://altstore.io" target="_blank" rel="noopener noreferrer">AltStore</a> or <a href="https://sideloadly.io" target="_blank" rel="noopener noreferrer">Sideloadly</a> generates it automatically when you sideload. If you have a downloaded or purchased .p12, import it in the tool (Sideloadly: <strong>Advanced → Import</strong>) and keep its password handy. The full walkthrough is in the <a href="/downloads">iOS install guide</a>. You only need one if you import another build.</p></details>
+      <details><summary>Why does the app stop working after 7 days? (iOS)</summary><p>Free Apple certificates expire after 7 days. That's Apple's rule for non-developer accounts, not mine. When it happens, connect your phone to your computer and re-sign the app (AltStore can refresh it automatically when both are on the same Wi-Fi). A paid Apple Developer account ($99/year) signs apps for a full year, so you can skip the weekly refresh.</p></details>
+      <details><summary>The launcher says “Untrusted Developer” or won't open. Fix? (iOS)</summary><p>Open <strong>Settings → General → VPN &amp; Device Management</strong>, tap the developer profile (your Apple ID email or the certificate's team name) under <strong>Developer App</strong>, and press <strong>Trust</strong>. This is the step most people miss. The launcher won't open until you've done it once.</p></details>
+      <details><summary>Is the game online right now?</summary><p>Check the <a href="/status">Status page</a>. It checks the server every thirty seconds, so it'll usually know before anyone in chat does.</p></details>
+      <details><summary>How do I join the community?</summary><p>The <a href="/invite">Join page</a> takes you straight to the Discord server. Read the welcome channel, say hi and have a look around.</p></details>
+      <details><summary>Is this affiliated with Niantic or Nintendo?</summary><p>No. Windstock is an independent fan project. It isn't connected to or endorsed by Niantic, Nintendo or The Pokémon Company.</p></details>
+      <details><summary>Are there events?</summary><p>Yes, with always more on the way. Keep an eye on the <a href="/events">Events page</a> and the Discord for community days, special spawns and other reasons to head outside.</p></details>
+      <details><summary>Where do I report a bug or a bad actor?</summary><p>Let the moderators know on Discord. Screenshots help a lot, and I'll get to it as soon as I can.</p></details>
+      <details><summary>What's Kanto?</summary><p>I have absolutely no idea what you're talking about.</p></details>
+      <h3>Still curious?</h3>
+      <p>Ask in the Discord. The community is friendly, and someone will most likely point you in the right direction!</p>
+      <a class="btn primary" href="/invite">↗ Join the Discord!</a>
+    </section>
+  </main>
+  <footer id="site-footer"></footer>
+  <script src="/site.js"></script>
 </body>
 </html>

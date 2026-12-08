@@ -1,7 +1,6 @@
 /* Project Windstock — static status page logic */
 (function () {
-  var HEALTH_URL = "https://bracky.playit.plus/health";
-  var LAST_UPDATED = "2026-08-21T01:00:00.000Z";
+  var HEALTH_URL = "/api/health"; // EDIT: point at your server's health check
   var STORAGE_KEY = "windstock:status-history";
   var WINDOW_MS = 10 * 60 * 60 * 1000;
   var MAX_HISTORY = 360;
@@ -46,7 +45,7 @@
     var now = Date.now();
     if (!force && history.length > 1 && now - chartRenderAt < CHART_MIN_INTERVAL) return;
     if (history.length < 2) {
-      host.innerHTML = '<p class="text-sm text-muted-foreground">Collecting data… the chart appears after a couple of checks.</p>';
+      host.innerHTML = '<p class="muted">Collecting data… the chart appears after a couple of checks.</p>';
       chartRenderAt = now;
       return;
     }
@@ -85,30 +84,17 @@
     });
 
     host.innerHTML =
-      '<svg viewBox="0 0 ' + width + " " + height + '" class="h-36 w-full" role="img" aria-label="Response time over the last 10 hours" preserveAspectRatio="none">' +
+      '<svg viewBox="0 0 ' + width + " " + height + '" class="chart" role="img" aria-label="Response time over the last 10 hours" preserveAspectRatio="none">' +
       parts.join("") + "</svg>" +
-      '<div class="mt-2 flex justify-between text-xs text-muted-foreground"><span>10h ago</span><span>peak ' +
+      '<div class="axis"><span>10h ago</span><span>peak ' +
       Math.round(maxMs) + " ms</span><span>now</span></div>";
   }
 
   function renderAlert(data) {
     var host = $("alert");
     if (!host) return;
-    if (data.online) { host.innerHTML = ""; return; }
-    host.innerHTML =
-        '<div role="alert" aria-live="assertive" class="wind-alert">' +
-        '<div class="wind-alert-inner rounded-xl border border-destructive/50 bg-destructive/10 p-5">' +
-        '<p class="text-sm font-semibold tracking-tight text-destructive">Health check failed</p>' +
-        '<p class="mt-1 text-sm text-muted-foreground">' + esc(data.error || "The health endpoint did not respond as expected.") + "</p>" +
-        '<dl class="mt-3 grid gap-1 text-xs text-muted-foreground sm:grid-cols-2">' +
-        '<div><dt class="inline uppercase tracking-[0.2em]">HTTP</dt> <dd class="inline font-medium">' +
-        (data.httpStatus ? data.httpStatus : "no response") + "</dd></div>" +
-        '<div><dt class="inline uppercase tracking-[0.2em]">Checked</dt> <dd class="inline font-medium">' +
-        fmt(data.checkedAt) + "</dd></div></dl>" +
-        (data.responseBody
-          ? '<pre class="mt-3 max-h-40 overflow-auto rounded-lg border border-border/60 bg-card p-3 text-xs whitespace-pre-wrap">' + esc(data.responseBody) + "</pre>"
-          : "") +
-        "</div></div>";
+    host.innerHTML = data.online ? "" : '<div role="alert" class="panel alert"><b>Health check failed</b><p>' +
+      esc(data.error || "The health endpoint did not respond as expected.") + "</p></div>";
   }
 
   function esc(s) {
@@ -118,12 +104,11 @@
   }
 
   function render(data) {
-    $("dot").className = "status-pulse" + (data.online ? "" : " is-offline");
+    $("dot").className = "pulse" + (data.online ? " is-online" : " is-offline");
     $("state").textContent = data.online ? "Online" : "Offline";
     $("blurb").textContent = data.online
       ? "The game server is up and accepting trainers. Log in from the game client with any trainer name."
       : "The game server is currently unreachable. It should be back shortly — no action needed on your side.";
-    $("updated").textContent = fmt(LAST_UPDATED);
     $("checked").textContent = fmt(data.checkedAt);
     $("rt").textContent = data.responseTimeMs !== null ? data.responseTimeMs + " ms" : "—";
     renderAlert(data);
@@ -152,8 +137,17 @@
         if (res.ok) {
           var body = null;
           try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
-          online = !body || !body.status || body.status === "pass" || body.status === "ok";
-          if (!online) error = 'Health endpoint reported status "' + body.status + '".';
+          // The site's health report carries the game server's state; the world
+          // is only "online" when the game server itself answers.
+          var game = body && body.game;
+          if (game && game.status && game.status !== "not_configured") {
+            online = game.status === "online";
+            if (game.responseTimeMs !== null && game.responseTimeMs !== undefined) responseTimeMs = game.responseTimeMs;
+            if (!online) error = "The game server did not answer its health check" + (game.httpStatus ? " (HTTP " + game.httpStatus + ")" : "") + ".";
+          } else {
+            online = !body || !body.status || body.status === "pass" || body.status === "ok";
+            if (!online) error = 'Health endpoint reported status "' + body.status + '".';
+          }
         } else {
           error = "Health endpoint returned HTTP " + res.status + " " + res.statusText + ".";
         }
@@ -184,7 +178,7 @@
         btn.textContent = "Checking…";
         try { await check(); } finally {
           btn.disabled = false;
-          btn.innerHTML = "<span>Check now</span><span aria-hidden=\"true\">↗</span>";
+          btn.textContent = "Check now ↗";
         }
       });
     }
