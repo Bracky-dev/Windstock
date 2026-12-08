@@ -72,9 +72,41 @@ def _from_geofabrik(region):
     return forts
 
 
+def _embed_parks(dest, region, parks_dir):
+    """Copy the region's park pack (tools/fetch_parks.py) INTO the world pack, so a
+    phone that downloads the pack gets real nests too (parks.py reads world packs
+    that have park_cells + a bbox). Returns the number of parks embedded."""
+    import sqlite3
+    src = os.path.join(parks_dir or "", "parks_%s.sqlite" % region.replace("/", "_"))
+    if not os.path.isfile(src):
+        return 0
+    c = sqlite3.connect(dest)
+    try:
+        c.execute("ATTACH DATABASE ? AS p", (src,))
+        c.executescript("""
+            DROP TABLE IF EXISTS parks; DROP TABLE IF EXISTS park_cells;
+            CREATE TABLE parks (id INTEGER PRIMARY KEY, name TEXT, lat REAL, lng REAL,
+                                area_m2 INTEGER, level INTEGER);
+            CREATE TABLE park_cells (cell INTEGER PRIMARY KEY, park INTEGER, rank INTEGER) WITHOUT ROWID;
+            INSERT INTO parks SELECT * FROM p.parks;
+            INSERT INTO park_cells SELECT * FROM p.park_cells;
+            CREATE INDEX parks_lat ON parks(lat);
+            INSERT OR REPLACE INTO meta SELECT key, value FROM p.meta WHERE key IN ('bbox', 'park_count');
+        """)
+        n = c.execute("SELECT COUNT(*) FROM parks").fetchone()[0]
+        c.commit()
+        c.execute("DETACH DATABASE p")
+        c.execute("VACUUM")
+        return n
+    finally:
+        c.close()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default=os.path.join(HERE, "..", "build", "world-packs"))
+    ap.add_argument("--parks", default=os.path.join(HERE, "..", "..", "work", "tools", "_packs", "parks"),
+                    help="folder of tools/fetch_parks.py packs (parks_<region>.sqlite) to embed")
     ap.add_argument("specs", nargs="+", metavar="SPEC")
     args = ap.parse_args()
 
@@ -107,6 +139,9 @@ def main():
             print(f"    no forts for {name}; not adding it to the catalog")
             os.remove(dest)
             continue
+        parks = _embed_parks(dest, region, args.parks)
+        if parks:
+            print(f"    + {parks} park outlines (nests)")
         by_id[pid] = {
             "id": pid,
             "name": name,

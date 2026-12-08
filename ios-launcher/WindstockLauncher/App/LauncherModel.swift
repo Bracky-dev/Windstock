@@ -36,6 +36,8 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var countdown: Double?
     @Published private(set) var launchError: String?
     @Published private(set) var guestIsInstalled: Bool
+    /// Bumped when the game version changes, so views that read activeGame re-render.
+    @Published private(set) var gameRevision = 0
     /// The game is loaded and paused behind the launcher (the in-game home
     /// button). Play then means "resume", never a second launch.
     @Published private(set) var gameIsPaused = false
@@ -63,8 +65,24 @@ final class LauncherModel: ObservableObject {
     private var countdownTimer: Timer?
     private var statusTimer: Timer?
     private var observers: [NSObjectProtocol] = []
+    private var packObserver: NSObjectProtocol?
+    /// The game this process started with. Python and the game binary are loaded once, so
+    /// after a switch the server must not be (re)started in this process.
+    private let launchedGame: String = {
+        // The public Windstock server plays 0.35 (2026-11-15: the 0.71-only switch-over
+        // is not live), so Online no longer forces 0.71.
+        return WSPaths.activeGame()
+    }()
 
     init() {
+        // Full launcher: finish pack updates that were waiting for the old files to
+        // be free, before anything can start Python.
+        if WSPaths.isFullEdition {
+            ServerPackStore.applyPendingSwaps()
+            if WSPaths.activeGame() == "071" { ServerPackStore.linkSharedWorld() }
+        }
+        // A trainer backup imported last time: restore it before the server can start.
+        ProfileBackup.applyPending()
         let prefsStore = self.prefsStore
         prefs = prefsStore.value
         mods = modsStore.config
@@ -112,6 +130,16 @@ final class LauncherModel: ObservableObject {
             startServer()
         }
         if prefs.serverMode == .online { checkForUpdate() }
+        if WSPaths.isFullEdition {
+            let auto = prefs.autoUpdateServers
+            Task { await ServerPackStore.shared.refresh(autoUpdate: auto) }
+            packObserver = NotificationCenter.default.addObserver(
+                forName: .WSServerPackInstalled, object: nil, queue: .main
+            ) { [weak self] note in
+                guard let id = note.object as? String else { return }
+                Task { @MainActor in self?.selectGame(id) }
+            }
+        }
         Task { await notifier.refreshAuthorization() }
         profile.start()
         news.refresh()
@@ -187,8 +215,10 @@ final class LauncherModel: ObservableObject {
     /// ("On this phone"), or in Windstock Online the encrypted tunnel to the
     /// server on the internet. Either way the game is pointed at 127.0.0.1.
     func startServer() {
+        if WSPaths.activeGame() != launchedGame && WSPythonServer.shared.isInterpreterReady { return }
         switch prefs.serverMode {
         case .embedded:
+            if serverNeedsPack { return }
             WSPythonServer.shared.start(onPort: prefs.serverPort)
         case .online:
             guard let endpoint = prefs.onlineEndpoint else { return }
@@ -204,6 +234,55 @@ final class LauncherModel: ObservableObject {
 
     func stopServer() {
         WSPythonServer.shared.stop()
+    }
+
+    // MARK: - game versions (full launcher)
+
+    /// The game the launcher will start ("035" / "071").
+    var activeGame: String { gameRevision >= 0 ? WSPaths.activeGame() : "035" }
+
+    /// "On this phone" with a game whose server has not been downloaded.
+    var serverNeedsPack: Bool {
+        WSPaths.isFullEdition && prefs.serverMode == .embedded
+            && !WSPaths.packInstalled(forGame: WSPaths.activeGame())
+    }
+
+    /// Picks 0.35 or 0.71. The Python runtime and the game binary are loaded once per
+    /// process, so when either is already up the change applies on the next start of
+    /// the app (`gameSwitchNeedsRestart`).
+    /// The public server (Windstock Online) is 0.71 only: Online always plays 0.71, and
+    /// 0.71 "On this phone" without its downloaded server falls back to Online.
+    func enforce071ServerMode(switchGame: Bool = true) {
+        guard WSPaths.isFullEdition else { return }
+        if WSPaths.activeGame() == "071", prefs.serverMode == .embedded,
+           !WSPaths.packInstalled(forGame: "071") {
+            if prefs.serverModeBefore071 == nil { prefs.serverModeBefore071 = prefs.serverMode }
+            prefs.serverMode = .online
+        }
+    }
+
+    func selectGame(_ id: String) {
+        guard WSPaths.isFullEdition, id == "035" || id == "071", id != WSPaths.activeGame() else { return }
+        WSPaths.setActiveGame(id)
+        if id == "071" {
+            ServerPackStore.linkSharedWorld()
+            enforce071ServerMode()
+        } else {
+            if let back = prefs.serverModeBefore071 {
+                prefs.serverMode = back
+                prefs.serverModeBefore071 = nil
+            }
+        }
+        gameRevision += 1
+        guestIsInstalled = WSPaths.guestExecutablePath != nil
+        WSLog("launcher", "game version -> \(id)\(gameSwitchNeedsRestart ? " (applies after a restart)" : "")")
+    }
+
+    /// The chosen game differs from the one this process started with.
+    var gameSwitchPending: Bool { WSPaths.activeGame() != launchedGame }
+
+    var gameSwitchNeedsRestart: Bool {
+        WSGuestLoader.hasLaunched || WSPythonServer.shared.isInterpreterReady
     }
 
     /// The mode (or the Online address) changed: the same ports now need
@@ -448,12 +527,24 @@ final class LauncherModel: ObservableObject {
     }
 
     /// Hands the process to the game. Does not return when it works.
-    func launchGame() {
+    /// Vanilla on the Play screen: this launch runs the plain 2016 game -- every
+    /// Windstock mod off and no custom dylibs. The saved mod switches are untouched.
+    private var vanillaLaunch = false
+
+    func launchVanilla() {
+        WSLog("launcher", "Vanilla launch: all mods off for this run")
+        launchGame(ignoringUpdate: true, vanilla: true)
+    }
+
+    func launchGame(ignoringUpdate: Bool = false, vanilla: Bool = false) {
+        vanillaLaunch = vanilla
         if WSGuestLoader.hasLaunched {
             resumeGame()
             return
         }
-        if updateURL != nil {
+        // "Play anyway" under the update notice: some people cannot update
+        // (old iOS, no way to re-sign), and the notice must not trap them.
+        if updateURL != nil && !ignoringUpdate {
             openUpdate()
             return
         }
@@ -487,12 +578,20 @@ final class LauncherModel: ObservableObject {
     /// "code signature invalid", which reads like a bug rather than a chore.
     /// Sign it again and try once more instead of making the user work it out.
     private func performHandover(retryAfterResigning: Bool) {
+        enforce071ServerMode(switchGame: false)
         stopCountdown()
         launchError = nil
 
         // Last chance to get the mods file in front of the tweak: it is read
         // once, in the tweak's constructor, which runs a few lines from here.
-        modsStore.save(mods, profile: prefs.profile)
+        if vanillaLaunch {
+            var plain = mods
+            for key in plain.mods.keys { plain.mods[key] = false }
+            plain.mods["plain_login"] = true      // the login mods stay on in Vanilla
+            modsStore.saveGuestOnly(plain, profile: prefs.profile)
+        } else {
+            modsStore.save(mods, profile: prefs.profile)
+        }
 
         var injected: [String] = []
         if prefs.injectTweak, let tweak = WSPaths.tweakPath {
@@ -501,8 +600,17 @@ final class LauncherModel: ObservableObject {
         if prefs.injectGPS, let gps = WSPaths.gpsTweakPath {
             injected.append(gps)
         }
-        injected += customDylibs.pathsForLaunch()
+        if !vanillaLaunch { injected += customDylibs.pathsForLaunch() }
         WSGuestLoader.setInjectedDylibs(injected)
+        // WSTrust (0.67) posts the game's RPCs straight to the server's plain listener.
+        if prefs.serverMode == .remote {
+            // Server on a Mac/LAN box: the plain RPCs must go there, not to this phone.
+            setenv("WS_PLAIN_HOST", prefs.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines), 1)
+            setenv("WS_PLAIN_PORT", String(prefs.remotePlainPort), 1)
+        } else {
+            setenv("WS_PLAIN_HOST", "127.0.0.1", 1)
+            setenv("WS_PLAIN_PORT", String(prefs.serverPlainPort), 1)
+        }
 
         WSLog("signing", "host signature: \(HostSignature.describe())")
         WSLog("launcher", "launching the game (profile \(prefs.profile), "

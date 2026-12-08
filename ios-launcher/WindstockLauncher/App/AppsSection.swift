@@ -15,7 +15,7 @@ struct AppsSection: View {
                          ? "Using the game embedded in this build. Import an IPA to "
                            + "run a different one. (if you want to)"
                          : "No game yet. Import an IPA.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundColor(.secondary)
                 } else {
                     ForEach(model.library.apps) { app in
                         row(app)
@@ -25,17 +25,17 @@ struct AppsSection: View {
 
                 if let busy = model.library.busy {
                     HStack(spacing: 8) {
-                        ProgressView()
-                        Text(busy).font(.footnote).foregroundStyle(.secondary)
+                        WSProgress()
+                        Text(busy).font(.footnote).foregroundColor(.secondary)
                     }
                 }
 
                 Button {
                     picking = true
                 } label: {
-                    Label("Import an IPA", systemImage: "square.and.arrow.down")
+                    WSLabel("Import an IPA", systemImage: "square.and.arrow.down")
                 }
-                .buttonStyle(.bordered)
+                .wsBordered()
                 .disabled(model.library.busy != nil)
 
                 // Only an IMPORTED game has to be re-signed. The embedded build
@@ -44,21 +44,19 @@ struct AppsSection: View {
                 // nagging for a .p12 there is wrong -- and it was doing exactly
                 // that on a build that needs no certificate at all.
                 if !SigningIdentityStore.hasIdentity && model.activeApp != nil {
-                    Label("Import your signing certificate in Settings — iOS will "
+                    WSLabel("Import your signing certificate in Settings — iOS will "
                           + "not load an imported game unless it is signed with "
                           + "the same certificate that signed this app.",
                           systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(Theme.warn)
+                        .font(.caption).foregroundColor(Theme.warn)
                 }
 
                 if let importError {
-                    Text(importError).font(.footnote).foregroundStyle(Theme.bad)
+                    Text(importError).font(.footnote).foregroundColor(Theme.bad)
                 }
             }
         }
-        .fileImporter(isPresented: $picking,
-                      allowedContentTypes: [.ipa, .data],
-                      allowsMultipleSelection: false) { result in
+        .wsFileImporter(isPresented: $picking, types: [".ipa", "public.data"]) { (result: Result<[URL], Error>) in
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
@@ -86,23 +84,23 @@ struct AppsSection: View {
         let isActive = model.activeApp?.id == app.id
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(isActive ? Theme.accent : .secondary)
+                .foregroundColor(isActive ? Theme.accent : .secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).font(.subheadline.weight(.medium))
                 Text("\(app.version) · \(ByteCountFormatter.string(fromByteCount: app.byteSize, countStyle: .file))")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundColor(.secondary)
                 if let team = app.signedTeamID {
                     Text("signed for team \(team)")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.wsCaption2).foregroundColor(.secondary)
                 }
             }
             Spacer()
-            Menu {
-                Button("Use this one") { model.prefs.activeAppID = app.id.uuidString }
-                Button("Sign again") { Task { await resign(app) } }
-                Button("Delete", role: .destructive) { model.library.delete(app) }
-            } label: {
-                Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
+            WSMenu(items: [
+                WSMenuItem("Use this one") { model.prefs.activeAppID = app.id.uuidString },
+                WSMenuItem("Sign again") { Task { await resign(app) } },
+                WSMenuItem("Delete", destructive: true) { model.library.delete(app) },
+            ]) {
+                Image(systemName: "ellipsis.circle").foregroundColor(.secondary)
             }
         }
         .contentShape(Rectangle())
@@ -119,6 +117,7 @@ struct AppsSection: View {
     }
 }
 
+@available(iOS 14, *)
 extension UTType {
     /// IPAs have no registered type; they are zips with a different extension.
     static let ipa = UTType(filenameExtension: "ipa") ?? .data

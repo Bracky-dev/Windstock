@@ -424,6 +424,24 @@ static void *ws_entry_point(const struct mach_header_64 *mh, intptr_t slide) {
 
 #pragma mark -
 
+// NSUserDefaults (and so Unity's PlayerPrefs, where the game keeps its login) goes
+// through cfprefsd, which ignores the HOME redirect: every game in this process shared
+// the launcher's one preferences domain, and 0.67 started already logged in with what
+// 0.35 had saved. The 0.67 client gets a domain of its own. 0.35 keeps the standard one
+// so nobody who plays 0.35 is logged out.
+static NSUserDefaults *gGuestDefaults;
+static NSUserDefaults *ws_guest_standard_defaults(id self, SEL _cmd) { return gGuestDefaults; }
+
+static void ws_isolate_defaults(void) {
+    if (![[WSPaths activeGame] isEqualToString:@"071"]) return;
+    gGuestDefaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.windstock.guest.pokemongo067"];
+    if (!gGuestDefaults) { WSLog(@"guest", @"could not open the 0.67 preferences domain"); return; }
+    Method m = class_getClassMethod(NSUserDefaults.class, @selector(standardUserDefaults));
+    if (!m) return;
+    method_setImplementation(m, (IMP)ws_guest_standard_defaults);
+    WSLog(@"guest", @"preferences -> com.windstock.guest.pokemongo067 (separate from 0.35)");
+}
+
 @implementation WSGuestLoader
 
 + (BOOL)hasLaunched { return gLaunched; }
@@ -529,6 +547,7 @@ static void *ws_entry_point(const struct mach_header_64 *mh, intptr_t slide) {
     WSLog(@"guest", @"bundle %@", bundlePath);
     WSLog(@"guest", @"home   %s", WSContainerCurrentHome() ?: "(not redirected)");
     ws_swizzle_main_bundle();
+    ws_isolate_defaults();
 
     void *handle = dlopen(exe.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
@@ -554,7 +573,7 @@ static void *ws_entry_point(const struct mach_header_64 *mh, intptr_t slide) {
                                                     suffix]}];
         return NO;
     }
-    WSLog(@"guest", @"image @ %p slide 0x%lx", mh, (unsigned long)slide);
+    WSLog(@"guest", @"image @ %p slide 0x%lx (hook sections skipped: %d)", mh, (unsigned long)slide, ws_fishhook_skipped);
 
     // Rebind inside the guest image only, so the launcher's own code keeps the
     // real UIApplicationMain and the real resolver.

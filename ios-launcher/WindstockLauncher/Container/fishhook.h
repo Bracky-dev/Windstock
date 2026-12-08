@@ -18,6 +18,7 @@ struct rebinding {
 };
 
 // Rebind `name` in every image already loaded (and in images loaded later).
+extern int ws_fishhook_skipped;
 int rebind_symbols(struct rebinding rebindings[], size_t rebindings_nel);
 
 // Rebind `name` in exactly one image. This is what the container uses: the

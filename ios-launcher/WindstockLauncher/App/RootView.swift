@@ -14,21 +14,21 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $tab) {
             PlayView()
-                .tabItem { Label("Play", systemImage: "play.circle.fill") }
+                .tabItem { WSLabel("Play", systemImage: "play.circle.fill") }
                 .tag(Tab.play)
             ModsView()
-                .tabItem { Label("Mods", systemImage: "slider.horizontal.3") }
+                .tabItem { WSLabel("Mods", systemImage: "slider.horizontal.3") }
                 .tag(Tab.mods)
             ServerView()
-                .tabItem { Label("Server", systemImage: "server.rack") }
+                .tabItem { WSLabel("Server", systemImage: "server.rack") }
                 .tag(Tab.server)
             SettingsView()
-                .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tabItem { WSLabel("Settings", systemImage: "gearshape") }
                 .tag(Tab.settings)
         }
-        .tint(Theme.accent)
+        .wsTint(Theme.accent)
         // The two-parameter onChange is iOS 17; the deployment target is 16.
-        .onChange(of: tab) { new in
+        .wsOnChange(of: tab) { new in
             if new != .play { model.cancelCountdown() }
         }
     }

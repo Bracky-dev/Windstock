@@ -117,6 +117,12 @@ struct LauncherPrefs: Codable, Equatable {
     /// everyone (PROFILES_PUBLIC). Set by tapping Version in Settings 7 times.
     var profileUnlocked: Bool = false
 
+    /// Full launcher: keep the downloaded servers current without asking.
+    var autoUpdateServers: Bool = true
+    /// Playing 0.71 needs the server on this phone; the mode to go back to when
+    /// the player returns to 0.35 (nil = nothing was changed for them).
+    var serverModeBefore071: ServerMode?
+
     static let empty = LauncherPrefs()
 
     // Decoded key by key, every one optional, so a prefs file written by an
@@ -167,6 +173,8 @@ struct LauncherPrefs: Codable, Equatable {
         reportTrainer      = v(.reportTrainer, d.reportTrainer)
         profileSiteURL     = v(.profileSiteURL, d.profileSiteURL)
         profileUnlocked    = v(.profileUnlocked, d.profileUnlocked)
+        autoUpdateServers  = v(.autoUpdateServers, d.autoUpdateServers)
+        serverModeBefore071 = try? c.decodeIfPresent(ServerMode.self, forKey: .serverModeBefore071)
     }
 }
 

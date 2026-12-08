@@ -273,6 +273,7 @@ final class CustomDylibStore: ObservableObject {
     }
 }
 
+@available(iOS 14, *)
 extension UTType {
     static let dylib = UTType(filenameExtension: "dylib") ?? .data
 }
@@ -298,11 +299,10 @@ struct CustomDylibsSection: View {
             Button {
                 picking = true
             } label: {
-                Label("Import a dylib", systemImage: "square.and.arrow.down")
+                WSLabel("Import a dylib", systemImage: "square.and.arrow.down")
             }
-            .fileImporter(isPresented: $picking,
-                          allowedContentTypes: [.dylib, .data],
-                          allowsMultipleSelection: true) { result in
+            .wsFileImporter(isPresented: $picking, types: [".dylib", "public.data"],
+                            multiple: true) { (result: Result<[URL], Error>) in
                 importError = nil
                 switch result {
                 case .success(let urls):
@@ -320,7 +320,7 @@ struct CustomDylibsSection: View {
             }
 
             if let importError {
-                Text(importError).font(.footnote).foregroundStyle(Theme.bad)
+                Text(importError).font(.footnote).foregroundColor(Theme.bad)
             }
         } header: {
             Text("Custom dylibs")
@@ -343,18 +343,18 @@ struct CustomDylibsSection: View {
                 Text(ByteCountFormatter.string(fromByteCount: dylib.byteSize,
                                                countStyle: .file)
                      + (dylib.signedWith != nil ? " · signed" : " · unsigned"))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundColor(.secondary)
                 if !dylib.missingDependencies.isEmpty {
                     Text("Needs \(dylib.missingDependencies.joined(separator: ", ")), "
                          + "which only jailbroken phones have — it will probably not load.")
-                        .font(.caption).foregroundStyle(Theme.warn)
+                        .font(.caption).foregroundColor(Theme.warn)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let result = store.lastResult(for: dylib) {
                     Text(result == "loaded" ? "Loaded last launch"
                                             : "Last launch: \(result)")
                         .font(.caption)
-                        .foregroundStyle(result == "loaded" ? Theme.accent : Theme.bad)
+                        .foregroundColor(result == "loaded" ? Theme.accent : Theme.bad)
                         .lineLimit(3)
                 }
             }

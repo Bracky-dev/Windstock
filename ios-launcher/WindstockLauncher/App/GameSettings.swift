@@ -13,6 +13,8 @@ import Foundation
 /// shows up here with no app change at all.
 @MainActor
 final class GameSettingsStore: ObservableObject {
+    /// One store for the app: ServerView used to own it as a @StateObject (iOS 14+).
+    static let shared = GameSettingsStore()
     @Published private(set) var sections: [String] = []
     @Published private(set) var error: String?
     /// Bumped on every save so views refresh; the values live in `root`.
@@ -141,10 +143,21 @@ final class GameSettingsStore: ObservableObject {
     /// file predates it (the server tops it up with the rest on its next read).
     /// False when there is no settings.json yet: the server has never run.
     @discardableResult
-    nonisolated static func writeValue(_ value: Any, _ section: String, _ key: String) -> Bool {
-        guard let data = try? Data(contentsOf: url),
-              var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return false }
+    nonisolated static func writeValue(_ value: Any, _ section: String, _ key: String,
+                                       createIfMissing: Bool = false) -> Bool {
+        var obj: [String: Any]
+        if let data = try? Data(contentsOf: url),
+           let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            obj = o
+        } else if createIfMissing, !FileManager.default.fileExists(atPath: url.path) {
+            // The server has never run: start the file with just this value; the
+            // server fills in every other default on its first read.
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            obj = [:]
+        } else {
+            return false
+        }
         var sec = obj[section] as? [String: Any] ?? [:]
         sec[key] = value
         obj[section] = sec

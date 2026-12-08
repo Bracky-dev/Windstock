@@ -4,29 +4,29 @@ struct ModsView: View {
     @EnvironmentObject private var model: LauncherModel
 
     var body: some View {
-        NavigationStack {
+        WSNavStack {
             List {
                 Section {
                     Text("Changes apply the next time the game starts.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                 }
 
-                ForEach(ModsCatalog.sections) { section in
-                    Section(section.title) {
+                ForEach(ModsCatalog.sections(for: model.activeGame)) { section in
+                    Section(header: Text(section.title)) {
                         ForEach(section.mods) { mod in
                             row(for: mod)
                         }
                     }
                 }
 
-                Section("Location") {
+                Section(header: Text("Location")) {
                     Toggle(isOn: $model.prefs.injectGPS) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Location spoofing")
                             Text("Adds the joystick panel to the game. Nothing moves until you switch it on in that panel.")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundColor(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -36,7 +36,7 @@ struct ModsView: View {
 
                 CustomDylibsSection()
 
-                Section("Night music hours") {
+                Section(header: Text("Night music hours")) {
                     hourPicker("Starts at", key: ModsCatalog.nightStartHour, fallback: 19)
                     hourPicker("Ends at", key: ModsCatalog.nightEndHour, fallback: 6)
                 }
@@ -47,7 +47,7 @@ struct ModsView: View {
                     }
                 }
             }
-            .navigationTitle("Mods")
+            .wsTitle("Mods")
         }
     }
 
@@ -60,14 +60,14 @@ struct ModsView: View {
                     Text(mod.title)
                     Text(mod.blurb)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             if !unmet.isEmpty {
-                Label("Needs \(titles(of: unmet))", systemImage: "arrow.turn.down.right")
-                    .font(.caption).foregroundStyle(Theme.warn)
+                WSLabel("Needs \(titles(of: unmet))", systemImage: "arrow.turn.down.right")
+                    .font(.caption).foregroundColor(Theme.warn)
             }
         }
         .padding(.vertical, 2)
@@ -117,6 +117,13 @@ enum NameColor {
     ]
     static let rainbow = ["ff4040", "ff9a1f", "ffe14d", "3ccf5a", "3d8bff", "a55cff"]
 
+    static func uiColor(_ hex: String) -> UIColor {
+        let v = UInt32(hex, radix: 16) ?? 0xffffff
+        return UIColor(red: CGFloat((v >> 16) & 0xff) / 255,
+                       green: CGFloat((v >> 8) & 0xff) / 255,
+                       blue: CGFloat(v & 0xff) / 255, alpha: 1)
+    }
+
     static func color(_ hex: String) -> Color {
         let v = UInt32(hex, radix: 16) ?? 0xffffff
         return Color(red: Double((v >> 16) & 0xff) / 255,
@@ -129,7 +136,7 @@ enum NameColor {
     static func swatch(_ hex: String) -> UIImage {
         let size = CGSize(width: 18, height: 18)
         return UIGraphicsImageRenderer(size: size).image { _ in
-            UIColor(color(hex)).setFill()
+            uiColor(hex).setFill()
             UIBezierPath(ovalIn: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)).fill()
             UIColor.black.withAlphaComponent(0.15).setStroke()
             UIBezierPath(ovalIn: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)).stroke()
@@ -170,9 +177,9 @@ struct NameColorsSection: View {
     var body: some View {
         Section {
             if noServer {
-                Label("Start the server once, then these can be set.",
+                WSLabel("Start the server once, then these can be set.",
                       systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(Theme.warn)
+                    .font(.footnote).foregroundColor(Theme.warn)
             }
             picker("Trainer name", "Trainer", key: "trainer_color", value: $trainer, team: false)
             picker("PokéStop names", "PokéStop", key: "stop_color", value: $stop, team: false)
@@ -199,10 +206,9 @@ struct NameColorsSection: View {
             if team { Text("Team color").tag("team") }
             Text("Rainbow").tag("rainbow")
             ForEach(NameColor.options, id: \.key) { opt in
-                Label {
-                    Text(opt.label)
-                } icon: {
+                HStack {
                     Image(uiImage: NameColor.swatch(opt.hex))
+                    Text(opt.label)
                 }
                 .tag(opt.key)
             }

@@ -9,6 +9,7 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
 
 // ---- block timers (iOS 10): a trampoline target keeps the block
 @interface WSTweakBlockTarget : NSObject
@@ -22,13 +23,69 @@
 - (void)fireAction:(id)sender { if (self.actionBlock) self.actionBlock(sender); }
 @end
 
+// ---- one scheduler for every tweak tick (2026-11-14)
+// The tweak used to run ~25 NSTimers on the main thread next to Unity, three of them at 60 Hz,
+// each its own run-loop wakeup between the game's frames. Now ONE CADisplayLink runs every
+// job that is due, once per screen refresh the game asks for: at the game's own 30 fps a
+// "1/60 s" job simply runs every frame (nothing faster can show), and the link stops with the
+// screen, so nothing ticks while the app is in the background. Jobs are staggered so the
+// 10 Hz ones don't all land in the same frame. The block gets nil for its NSTimer argument.
+@interface WSTweakTicker : NSObject
+@property (nonatomic, strong) CADisplayLink *link;
+@property (nonatomic, strong) NSMutableArray *jobs;     // of WSTweakTickJob
+- (void)tick:(CADisplayLink *)l;
+@end
+@interface WSTweakTickJob : NSObject
+@property (nonatomic) CFTimeInterval interval, next;
+@property (nonatomic) BOOL repeats;
+@property (nonatomic, copy) void (^block)(NSTimer *);
+@end
+@implementation WSTweakTickJob
+@end
+@implementation WSTweakTicker
+- (void)tick:(CADisplayLink *)l {
+    CFTimeInterval now = CACurrentMediaTime();
+    NSArray *due = [self.jobs copy];            // a job may add jobs
+    for (WSTweakTickJob *j in due) {
+        if (now + 0.004 < j.next) continue;     // within half a frame counts as due
+        j.next += j.interval;
+        if (j.next < now) j.next = now + j.interval;   // fell behind (or came back): no burst
+        if (!j.repeats) [self.jobs removeObjectIdenticalTo:j];
+        @autoreleasepool { j.block(nil); }
+    }
+}
+@end
+
 static NSTimer *ws_timer(NSTimeInterval interval, BOOL repeats, void (^block)(NSTimer *)) {
-    if (@available(iOS 10.0, *))
-        return [NSTimer scheduledTimerWithTimeInterval:interval repeats:repeats block:block];
-    WSTweakBlockTarget *t = [WSTweakBlockTarget new];
-    t.timerBlock = block;
-    return [NSTimer scheduledTimerWithTimeInterval:interval target:t selector:@selector(fireTimer:)
-                                          userInfo:nil repeats:repeats];
+    static WSTweakTicker *ticker = nil;
+    if (!block) return nil;
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ ws_timer(interval, repeats, block); });
+        return nil;
+    }
+    if (!ticker) {
+        ticker = [WSTweakTicker new];
+        ticker.jobs = [NSMutableArray array];
+        ticker.link = [CADisplayLink displayLinkWithTarget:ticker selector:@selector(tick:)];
+        // 30 like the game; the 60 FPS mod's setter swap turns this into 60 along with the game's
+        if ([ticker.link respondsToSelector:@selector(setPreferredFramesPerSecond:)]) {
+            if (@available(iOS 10.0, *)) ticker.link.preferredFramesPerSecond = 30;
+        } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            ticker.link.frameInterval = 2;
+#pragma clang diagnostic pop
+        }
+        [ticker.link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
+    }
+    WSTweakTickJob *j = [WSTweakTickJob new];
+    j.interval = MAX(interval, 0.001);
+    j.repeats = repeats;
+    j.block = block;
+    // stagger: each new job starts a few ms after the last, so equal rates spread over frames
+    j.next = CACurrentMediaTime() + j.interval + (ticker.jobs.count % 5) * 0.034;
+    [ticker.jobs addObject:j];
+    return nil;
 }
 
 // ---- control actions (UIAction is iOS 13/14): target-action, the target kept alive

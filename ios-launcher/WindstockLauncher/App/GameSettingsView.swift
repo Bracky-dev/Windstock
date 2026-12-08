@@ -11,7 +11,7 @@ struct GameSettingsView: View {
         List {
             if path.isEmpty {
                 if let error = store.error {
-                    Section { Text(error).font(.footnote).foregroundStyle(Theme.warn) }
+                    Section { Text(error).font(.footnote).foregroundColor(Theme.warn) }
                 }
                 Section {
                     ForEach(store.sections, id: \.self) { section in
@@ -36,9 +36,9 @@ struct GameSettingsView: View {
                 }
             }
         }
-        .navigationTitle(path.isEmpty ? "Server settings"
+        .wsTitle(path.isEmpty ? "Server settings"
                                       : GameSettingsStore.label(path.last!))
-        .navigationBarTitleDisplayMode(path.isEmpty ? .large : .inline)
+        .wsTitleMode(path.isEmpty ? .large : .inline)
     }
 
     @ViewBuilder
@@ -51,7 +51,7 @@ struct GameSettingsView: View {
             if let why = store.explanation(for: full) {
                 Text(why)
                     .font(.caption)
-                    .foregroundStyle(why.contains("EXPERIMENT") ? Theme.warn : .secondary)
+                    .foregroundColor(why.contains("EXPERIMENT") ? Theme.warn : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -65,35 +65,34 @@ struct GameSettingsView: View {
             Toggle(title, isOn: Binding(get: { on },
                                         set: { store.set($0, at: full) }))
         case .whole(let n):
-            LabeledContent(title) {
-                TextField(title, value: Binding(get: { n },
-                                                set: { store.set($0, at: full) }),
-                          format: .number)
+            WSLabeledContent(title) {
+                WSNumberField(title, value: Binding(get: { Double(n) },
+                                                    set: { store.set(Int($0), at: full) }),
+                              integer: true)
                     .keyboardType(.numbersAndPunctuation)
                     .multilineTextAlignment(.trailing)
                     .frame(maxWidth: 120)
             }
         case .decimal(let d):
-            LabeledContent(title) {
-                TextField(title, value: Binding(get: { d },
-                                                set: { store.set($0, at: full) }),
-                          format: .number)
+            WSLabeledContent(title) {
+                WSNumberField(title, value: Binding(get: { d },
+                                                    set: { store.set($0, at: full) }))
                     .keyboardType(.numbersAndPunctuation)
                     .multilineTextAlignment(.trailing)
                     .frame(maxWidth: 120)
             }
         case .text(let s):
-            LabeledContent(title) {
+            WSLabeledContent(title) {
                 TextField(title, text: Binding(get: { s },
                                                set: { store.set($0, at: full) }))
                     .multilineTextAlignment(.trailing)
-                    .textInputAutocapitalization(.never)
+                    .autocapitalization(.none)
                     .autocorrectionDisabled()
             }
         case .list(let items):
             // Lists here are short and numeric (species ids, egg distances), so
             // a comma-separated line is friendlier than a row editor.
-            LabeledContent(title) {
+            WSLabeledContent(title) {
                 TextField(title, text: Binding(
                     get: { items.map { "\($0)" }.joined(separator: ", ") },
                     set: { store.set(Self.parseList($0, like: items), at: full) }))
@@ -105,7 +104,7 @@ struct GameSettingsView: View {
             NavigationLink {
                 GameSettingsView(store: store, path: full)
             } label: {
-                LabeledContent(title, value: "\(store.keys(full).count)")
+                WSLabeledContent(title, value: "\(store.keys(full).count)")
             }
         }
     }

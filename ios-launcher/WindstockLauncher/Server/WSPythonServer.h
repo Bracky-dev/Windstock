@@ -30,6 +30,9 @@ typedef NS_ENUM(NSInteger, WSPythonServerState) {
 @property (readonly) uint16_t port;
 /// Non-nil when state == Failed.
 @property (readonly, nullable, copy) NSString *lastError;
+/// YES once CPython has started in this process. From then on it keeps the modules it
+/// imported, so a different server folder (or new files in this one) needs an app restart.
+@property (readonly) BOOL isInterpreterReady;
 
 /// Starts the interpreter (first call only) and the HTTP server. Returns
 /// immediately; watch WSPythonServerStateDidChangeNotification.

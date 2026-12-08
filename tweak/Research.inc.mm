@@ -462,13 +462,16 @@ static void rs_show_rewards(NSArray *granted, NSString *err);
 static bool rs_catch_ready(void);
 static void rs_catch_start(uint64_t eid, NSString *name);
 
-static void rs_claim(NSDictionary *body) {
-    NSMutableURLRequest *rq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:RS_HOST @"/research/claim"]];
+static void rs_after_grant(NSArray *granted);
+// v222: a reward Pokemon goes straight into its encounter (rs_after_grant), never onto the
+// map; one the trainer ran from waits on the TODAY tab, and its card re-opens it here.
+static void rs_post(NSString *path, NSDictionary *body) {
+    NSMutableURLRequest *rq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[RS_HOST stringByAppendingString:path]]];
     rq.HTTPMethod = @"POST";
     rq.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
     [rq setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     rq.timeoutInterval = 8;
-    WLOG(@"research: claim %@", body);
+    WLOG(@"research: %@ %@", path, body);
     [[[NSURLSession sharedSession] dataTaskWithRequest:rq completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
         id j = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -479,10 +482,31 @@ static void rs_claim(NSDictionary *body) {
             [st removeObjectForKey:@"error"];
             rs_apply([NSJSONSerialization dataWithJSONObject:st options:0 error:nil]);
             rs_render();
-            if ([granted isKindOfClass:[NSArray class]] && granted.count) rs_show_rewards(granted, nil);
+            if ([granted isKindOfClass:[NSArray class]] && granted.count) rs_after_grant(granted);
             else if (rj(j, @"error")) rs_show_rewards(@[], @"That reward isn't ready yet.");
         });
     }] resume];
+}
+static void rs_claim(NSDictionary *body) { rs_post(@"/research/claim", body); }
+static void rs_reopen(NSString *pending_id) { rs_post(@"/research/encounter", @{@"id": pending_id ?: @""}); }
+
+static UIView *rs_reward_bubble(NSDictionary *rw, CGFloat size, bool glow);
+/** A reward encounter waiting on the TODAY tab: tap to catch it. */
+static UIView *rs_waiting_card(NSDictionary *e) {
+    UIView *card = rs_card();
+    card.layer.borderColor = rs_green().CGColor;
+    NSString *name = [rj(e, @"name") stringByReplacingOccurrencesOfString:@" encounter" withString:@""];
+    UILabel *t = rs_label([NSString stringWithFormat:@"%@ is waiting for you!", name ?: @"A Pokémon"], 17, true, rs_ink());
+    UILabel *sub = rs_label(@"Tap to catch it", 14, true, rs_rgb(0x2FB386));
+    UIStackView *left = rs_vstack(@[t, sub], 4);
+    UIView *bubble = rs_reward_bubble(e, 56, true);
+    [bubble setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *row = rs_hstack(@[left, bubble], 14);
+    [card addSubview:row];
+    rs_pin(row, card, UIEdgeInsetsMake(14, 16, 14, 16));
+    NSString *pid = rj(e, @"id");
+    rs_on_tap(card, ^{ rs_reopen(pid); });
+    return card;
 }
 
 // ---- pieces
@@ -1042,6 +1066,9 @@ static void rs_render(void) {
         return;
     }
     if (RS_tab == 0) {
+        NSArray *waiting = rj(RS_state, @"encounters");
+        if ([waiting isKindOfClass:[NSArray class]])
+            for (NSDictionary *e in waiting) [RS_stack addArrangedSubview:rs_waiting_card(e)];
         NSDictionary *today = rj(RS_state, @"today");
         NSDictionary *bt = rj(today, @"breakthrough");
         if ([rj(bt, @"enabled") boolValue]) [RS_stack addArrangedSubview:rs_breakthrough(bt)];
@@ -1260,13 +1287,12 @@ static void rs_show_rewards(NSArray *granted, NSString *err) {
         [rows addObject:rs_label(stored.count == 1 ? @"Added to your Pokémon — find it in storage!"
                                                    : @"Added to your Pokémon — find them in storage!",
                                  14, false, rs_ink2())];
-    bool native = pokemon && catch_eid && rs_catch_ready();
-    if (pokemon && !native) {
-        [rows addObject:rs_label([NSString stringWithFormat:@"%@ is waiting for you nearby — catch it on the map!", pokemon],
+    bool native = false;                     // v222: rs_after_grant starts the encounter itself
+    if (pokemon)
+        [rows addObject:rs_label(catch_eid
+            ? [NSString stringWithFormat:@"%@ is at your feet for 2 minutes — tap it to catch it!", pokemon]
+            : [NSString stringWithFormat:@"%@ is waiting in Research — tap it there to catch it!", pokemon],
                                  14, false, rs_ink2())];
-        [rows addObject:rs_label(@"(Note: you may have to walk a little so the phone gets new Pokémon)",
-                                 12, false, rs_ink2())];
-    }
     __weak UIView *weakDim = dim;
     void (^dismiss)(void) = ^{
         [UIView animateWithDuration:0.15 animations:^{ weakDim.alpha = 0; }
@@ -1303,6 +1329,96 @@ static void rs_show_rewards(NSArray *granted, NSString *err) {
     dim.alpha = 0;
     [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.6 initialSpringVelocity:0.8 options:0
                      animations:^{ dim.alpha = 1; card.transform = CGAffineTransformIdentity; } completion:nil];
+}
+
+static void rs_toast_show(int count, NSDictionary *task, NSString *message);
+static NSString *RS_raid_proto = nil;   // v222: 0.67 -- the reward's RaidEncounterProto (base64)
+static int RS_raid_balls = 0;          // v222: 0.67 -- its Premier Balls
+
+/** v222: item rewards pop out as bubbles, the way a PokeStop spin's items do: each one springs
+ *  out of the middle in turn, floats there a moment, then drifts up and fades. */
+static void rs_pop_bubbles(NSArray *items, UIView *parent) {
+    if (!items.count || !parent) return;
+    CGSize sz = parent.bounds.size;
+    CGPoint mid = CGPointMake(sz.width / 2, sz.height * 0.46);
+    NSUInteger n = items.count;
+    CGFloat r = n == 1 ? 0 : MIN(sz.width * 0.30, 70 + 14 * (CGFloat)n);
+    for (NSUInteger k = 0; k < n; k++) {
+        NSDictionary *g = items[k];
+        CGFloat a = n == 1 ? 0 : (-M_PI / 2 + 2 * M_PI * (CGFloat)k / (CGFloat)n);
+        CGPoint to = CGPointMake(mid.x + r * cos(a), mid.y + r * sin(a));
+        UIView *b = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 84, 84)];
+        b.userInteractionEnabled = NO;
+        b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.92];
+        b.layer.cornerRadius = 42;
+        b.layer.borderWidth = 3;
+        b.layer.borderColor = [UIColor colorWithRed:0.55 green:0.86 blue:0.95 alpha:0.95].CGColor;
+        b.layer.shadowColor = UIColor.blackColor.CGColor;
+        b.layer.shadowOpacity = 0.25; b.layer.shadowRadius = 6; b.layer.shadowOffset = CGSizeMake(0, 2);
+        UIImageView *icon = rs_image(rj(g, @"icon"), 56, 56);
+        icon.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addSubview:icon];
+        NSString *label = rj(g, @"label");
+        UILabel *l = rs_label(label.length ? label : @"", 17, true, UIColor.whiteColor);
+        l.textAlignment = NSTextAlignmentCenter;
+        l.layer.shadowColor = UIColor.blackColor.CGColor;
+        l.layer.shadowOpacity = 0.9; l.layer.shadowRadius = 2; l.layer.shadowOffset = CGSizeZero;
+        l.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addSubview:l];
+        [NSLayoutConstraint activateConstraints:@[
+            [icon.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+            [icon.centerYAnchor constraintEqualToAnchor:b.centerYAnchor constant:-4],
+            [l.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+            [l.bottomAnchor constraintEqualToAnchor:b.bottomAnchor constant:-2]]];
+        b.center = mid;
+        b.transform = CGAffineTransformMakeScale(0.1, 0.1);
+        b.alpha = 0;
+        [parent addSubview:b];
+        NSTimeInterval d = 0.15 + 0.16 * (NSTimeInterval)k;
+        [UIView animateWithDuration:0.45 delay:d usingSpringWithDamping:0.55 initialSpringVelocity:0.9 options:0
+                         animations:^{ b.alpha = 1; b.center = to; b.transform = CGAffineTransformIdentity; }
+                         completion:^(BOOL f) {
+            [UIView animateWithDuration:0.55 delay:1.1 + 0.05 * (NSTimeInterval)(n - k)
+                                options:UIViewAnimationOptionCurveEaseIn
+                             animations:^{ b.alpha = 0; b.center = CGPointMake(to.x, to.y - 90);
+                                           b.transform = CGAffineTransformMakeScale(0.6, 0.6); }
+                             completion:^(BOOL f2) { [b removeFromSuperview]; }];
+        }];
+    }
+}
+
+/** v222: a reward Pokemon opens its encounter straight away (on 0.67 built like a raid's catch) -- no Rewards
+ *  card, no map. Items pop as bubbles. No encounter possible -> the card, as before. */
+static void rs_after_grant(NSArray *granted) {
+    uint64_t eid = 0;
+    NSString *name = nil;
+    bool waiting = false;          // an encounter that couldn't be opened now (waits in Research)
+    NSMutableArray *rest = [NSMutableArray array];
+    for (NSDictionary *g in granted) {
+        NSString *e = rj(g, @"encounter_id");
+        if ([rj(g, @"kind") isEqual:@"encounter"]) {
+            if (!eid && [e isKindOfClass:[NSString class]]) {
+                eid = strtoull(e.UTF8String, NULL, 10);
+                name = [rj(g, @"name") stringByReplacingOccurrencesOfString:@" encounter" withString:@""];
+                RS_raid_proto = rj(g, @"raid_proto");
+                if (![RS_raid_proto isKindOfClass:[NSString class]]) RS_raid_proto = nil;
+                RS_raid_balls = [rj(g, @"raid_balls") intValue];
+            } else {
+                waiting = true;
+            }
+        } else {
+            [rest addObject:g];
+        }
+    }
+    if ((eid && !rs_catch_ready()) || waiting) { rs_show_rewards(granted, nil); return; }
+    rs_sfx_modern(RS_SFX_REWARDS);
+    if (eid) {
+        rs_close();
+        rs_pop_bubbles(rest, mt_unity_view());
+        rs_catch_start(eid, name ?: @"Your Pokémon");
+    } else {
+        rs_pop_bubbles(rest, RS_screen ?: mt_unity_view());
+    }
 }
 
 // ---- the update toast: slides in from the right edge, above the binoculars button.
@@ -1453,6 +1569,97 @@ static void rs_announce(int count, NSDictionary *task) {
 }
 
 static void rs_lb_queue(NSString *text);
+
+// v212: Pirate Shop. A lucky spin on the phone server makes every shop price 0 for a few
+// minutes (server pirateshop.py); /research/ping carries "pirate" {seq, left} and a new seq
+// plays the "YOU FOUND PIRATE SHOP ACCESS" banner (keyed frames from /research/pirate/).
+static NSArray<UIImage *> *PS_frames = nil;
+static NSArray *PS_play = nil;
+static double PS_fps = 15;
+static bool PS_loading = false;
+static UIImageView *PS_view = nil;
+static NSData *PS_sound = nil;              // v213: the clip's own sound (pirate/sound.m4a)
+static AVAudioPlayer *PS_player = nil;
+
+static void ps_show(int minutes) {
+    UIView *parent = mt_unity_view();
+    if (!parent || !PS_frames.count || !PS_play.count) return;
+    NSMutableArray *seq = [NSMutableArray arrayWithCapacity:PS_play.count];
+    for (id n in PS_play) {
+        NSUInteger i = [n unsignedIntegerValue];
+        if (i < PS_frames.count) [seq addObject:PS_frames[i]];
+    }
+    if (!seq.count) return;
+    [PS_view removeFromSuperview];
+    UIImage *f0 = PS_frames[0];
+    // v213: bigger -- 1.35x the screen width (the wings only reach the edges for a moment
+    // at the burst), centred a bit above the middle
+    CGFloat w = MIN(parent.bounds.size.width * 1.35, 900);
+    CGFloat h = w * f0.size.height / MAX(1.0, f0.size.width);
+    PS_view = [[UIImageView alloc] initWithFrame:CGRectMake((parent.bounds.size.width - w) / 2,
+                                                            parent.bounds.size.height * 0.30 - h / 2, w, h)];
+    PS_view.userInteractionEnabled = NO;
+    PS_view.contentMode = UIViewContentModeScaleAspectFit;
+    PS_view.animationImages = seq;
+    PS_view.animationDuration = seq.count / PS_fps;
+    PS_view.animationRepeatCount = 1;
+    [parent addSubview:PS_view];
+    [PS_view startAnimating];
+    if (PS_sound && game_pref_enabled(PREF_SFX_ENABLED)) {
+        [PS_player stop];
+        PS_player = [[AVAudioPlayer alloc] initWithData:PS_sound error:nil];
+        [PS_player play];
+    }
+    UIImageView *mine = PS_view;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((seq.count / PS_fps + 0.1) * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [mine removeFromSuperview];
+        if (PS_view == mine) PS_view = nil;
+        rs_lb_queue([NSString stringWithFormat:@"Pirate Shop open! Everything in the shop is 0 PokeCoins for %d min", minutes]);
+    });
+    WLOG(@"pirate: banner (%lu ticks)", (unsigned long)seq.count);
+}
+
+static void ps_pirate(int minutes) {
+    if (PS_frames) { ps_show(minutes); return; }
+    if (PS_loading) return;
+    PS_loading = true;
+    // local server, ~75 small PNGs: fetch them all once, then play
+    NSURL *mu = [NSURL URLWithString:RS_HOST @"/research/pirate/manifest.json"];
+    [[[NSURLSession sharedSession] dataTaskWithURL:mu completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        id j = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        int n = [rj(j, @"frames") intValue];
+        NSArray *play = rj(j, @"play");
+        if (n <= 0 || ![play isKindOfClass:[NSArray class]]) {
+            dispatch_async(dispatch_get_main_queue(), ^{ PS_loading = false; });
+            WLOG(@"pirate: manifest failed: %@", e.localizedDescription ?: @"bad json");
+            return;
+        }
+        double fps = [rj(j, @"fps") doubleValue];
+        NSMutableArray *frames = [NSMutableArray arrayWithCapacity:n];
+        for (int i = 0; i < n; i++) {
+            NSString *p = [NSString stringWithFormat:@"%@/research/pirate/%d.png", RS_HOST, i];
+            NSData *png = [NSData dataWithContentsOfURL:[NSURL URLWithString:p]];
+            UIImage *img = png ? [UIImage imageWithData:png] : nil;
+            if (!img) {
+                dispatch_async(dispatch_get_main_queue(), ^{ PS_loading = false; });
+                WLOG(@"pirate: frame %d failed", i);
+                return;
+            }
+            [frames addObject:img];
+        }
+        NSData *snd = [NSData dataWithContentsOfURL:[NSURL URLWithString:RS_HOST @"/research/pirate/sound.m4a"]];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PS_loading = false;
+            PS_sound = snd;
+            PS_frames = frames;
+            PS_play = play;
+            if (fps > 0) PS_fps = fps;
+            ps_show(minutes);
+        });
+    }] resume];
+}
+
 static NSDictionary *RS_nests_data = nil;     // v135 nests (the Hub reads it)
 static bool RS_pinging = false;
 static long RS_ping_seq = -1;
@@ -1491,6 +1698,14 @@ static void rs_ping(void) {
                 if (known >= 0 && n > known) rs_lb_queue(@"New friend request! Profile menu > Friends");
                 known = n;
                 FR_requests = n;
+            }
+            NSDictionary *pirate = rj(j, @"pirate");         // v212: lucky spin -> Pirate Shop
+            if ([pirate isKindOfClass:[NSDictionary class]]) {
+                static long pirate_seen = 0;
+                long ps = [rj(pirate, @"seq") longValue];
+                int left = [rj(pirate, @"left") intValue];
+                if (ps > pirate_seen && left > 0) ps_pirate((left + 59) / 60);
+                pirate_seen = ps;
             }
             // v190: "X sent you a Gift!", "X accepted your trade!" -- each note once (the newest
             // one seen is kept); a phone that never saw any only gets the last 10 minutes' worth
@@ -2576,7 +2791,7 @@ static void rs_catch_start(uint64_t eid, NSString *name) {
     RS_catch_eid = eid;
     RS_catch_name = name;
     RS_catch_until = [NSDate date].timeIntervalSince1970 + RS_CATCH_WAIT;
-    WLOG(@"research: catch %@ -- waiting for encounter %llu on the map", name, eid);
+    WLOG(@"research: catch %@ -- waiting for encounter %llu on the map (raid proto %d, %d balls: 0.67 only)", name, eid, (int)RS_raid_proto.length, RS_raid_balls);
     rs_map_refresh();
     rs_toast_show(1, nil, [NSString stringWithFormat:@"%@ is on its way…", name]);
 }
@@ -2685,7 +2900,7 @@ static bool rs_encounter_open(void) {
 
 static void rs_catch_give_up(const char *why) {
     WLOG(@"research: encounter %llu -- %s; left on the map", RS_catch_eid, why);
-    rs_toast_show(1, nil, [NSString stringWithFormat:@"%@ is waiting at your feet — tap it on the map", RS_catch_name]);
+    rs_toast_show(1, nil, [NSString stringWithFormat:@"%@ is waiting in Research — tap it there to try again", RS_catch_name]);
     RS_catch_eid = 0;
 }
 
@@ -2849,11 +3064,11 @@ static void rs_tick(void) {
         if (show) rs_fetch(false);
     }
     rs_unity_buttons(parent, unlocked);
-    // v73: gentler polling -- the toast check every 2 s (it still runs on the catch screen,
-    // where the game shows it), not while the Research screen itself is open
+    // v73: gentler polling -- the toast check every 4 s (2 s until 2026-11-14; it still runs
+    // on the catch screen, where the game shows it), not while the Research screen is open
     static NSTimeInterval last_ping = 0;
     NSTimeInterval pnow = [NSDate date].timeIntervalSince1970;
-    if (!screen_open && pnow - last_ping >= 2.0) {
+    if (!screen_open && pnow - last_ping >= 4.0) {
         last_ping = pnow;
         rs_ping();
     }

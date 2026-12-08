@@ -82,6 +82,22 @@ gyms in the World Manager instead of getting real ones.
 file. The project is generated rather than committed so it stays in step with
 the staging scripts.
 
+### Legacy IPA (iOS 13-15)
+
+```bash
+tools/make_full_ipa.sh                   # -> build/WindstockLauncher-Full.ipa
+tools/make_legacy_ipa.sh                 # -> build/WindstockLauncher-Legacy.ipa
+```
+
+Xcode 27 will not build below iOS 15, so `make_legacy_ipa.sh` compiles the same
+sources with clang/swiftc for `arm64-apple-ios13.0` (`build_legacy_binary.sh`),
+swaps that binary into the full IPA, rebuilds the three tweak dylibs at iOS 13,
+adds Swift's concurrency back-deploy library and checks that no Mach-O needs more
+than iOS 13. iOS 16+-only SwiftUI calls go through `App/LegacyCompat.swift`
+(`WSNavStack`, `WSLabeledContent`, `wsConfirm`, ...): use those, not the newer API
+directly, or the legacy build fails. Below iOS 13 there is no SwiftUI and no
+embedded CPython, so this is the floor.
+
 ### Running it in the simulator
 
 The launcher UI and the embedded server both work in the simulator. The game

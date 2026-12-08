@@ -17,7 +17,7 @@ struct WorldDataView: View {
             catalogSection
 
             if !store.importNames.isEmpty {
-                Section("Importing") {
+                Section(header: Text("Importing")) {
                     ForEach(store.importNames.sorted { $0.value < $1.value }, id: \.key) {
                         importRow(id: $0.key, name: $0.value)
                     }
@@ -25,7 +25,7 @@ struct WorldDataView: View {
             }
 
             if let suggested = store.suggested {
-                Section("Your country") { row(suggested) }
+                Section(header: Text("Your country")) { row(suggested) }
             }
 
             if !store.catalog.isEmpty {
@@ -71,27 +71,24 @@ struct WorldDataView: View {
                      + "Or import an .osm.pbf you already saved to Files.")
             }
         }
-        .navigationTitle("World Data")
-        .task {
+        .wsTitle("World Data")
+        .wsTask {
             store.rescan()
             await loadCatalog()
         }
-        .refreshable {
+        .wsRefreshable {
             await loadCatalog()
         }
-        .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.data]) { result in
+        .wsFileImporter(isPresented: $pickingFile, types: ["public.data"]) { (result: Result<URL, Error>) in
             if case .success(let url) = result { store.importOSMFile(url) }
         }
-        .confirmationDialog("Remove \(confirmRemove?.name ?? "")?",
-                            isPresented: Binding(get: { confirmRemove != nil },
-                                                 set: { if !$0 { confirmRemove = nil } }),
-                            titleVisibility: .visible) {
-            Button("Remove", role: .destructive) {
-                if let pack = confirmRemove { store.remove(id: pack.id) }
-                confirmRemove = nil
-            }
-        } message: {
-            Text("Its stops and gyms disappear from the map. You can download it again.")
+        .wsConfirm("Remove \(confirmRemove?.name ?? "")?",
+                   isPresented: Binding(get: { confirmRemove != nil },
+                                        set: { if !$0 { confirmRemove = nil } }),
+                   button: "Remove", destructive: true,
+                   message: "Its stops and gyms disappear from the map. You can download it again.") {
+            if let pack = confirmRemove { store.remove(id: pack.id) }
+            confirmRemove = nil
         }
     }
 
@@ -100,10 +97,10 @@ struct WorldDataView: View {
     private var catalogSection: some View {
         Section {
             TextField("https://…/catalog.json", text: $model.prefs.worldCatalogURL)
-                .textInputAutocapitalization(.never)
+                .autocapitalization(.none)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
-                .onSubmit { Task { await loadCatalog() } }
+                .wsOnSubmit { Task { await loadCatalog() } }
             Button {
                 Task { await loadCatalog() }
             } label: {
@@ -111,14 +108,14 @@ struct WorldDataView: View {
                     Text("Load countries")
                     if store.loadingCatalog {
                         Spacer()
-                        ProgressView()
+                        WSProgress()
                     }
                 }
             }
             .disabled(model.prefs.worldCatalogURL.trimmingCharacters(in: .whitespaces).isEmpty
                       || store.loadingCatalog)
             if let error = store.catalogError {
-                Text(error).font(.footnote).foregroundStyle(Theme.bad)
+                Text(error).font(.footnote).foregroundColor(Theme.bad)
             }
         } header: {
             Text("Catalog")
@@ -150,14 +147,14 @@ struct WorldDataView: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(pack.name).font(.body)
-                Text("\(pack.forts.formatted()) stops & gyms · "
+                Text("\(WSFormat.number(pack.forts)) stops & gyms · "
                      + ByteCountFormatter.string(fromByteCount: pack.bytes, countStyle: .file))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundColor(.secondary)
                 if case .failed(let message) = store.phases[pack.id] {
-                    Text(message).font(.caption).foregroundStyle(Theme.bad)
+                    Text(message).font(.caption).foregroundColor(Theme.bad)
                 }
                 if case .downloading(let fraction) = store.phases[pack.id] {
-                    ProgressView(value: fraction).tint(Theme.accent)
+                    WSProgress(value: fraction).wsTint(Theme.accent)
                 }
             }
             Spacer(minLength: 8)
@@ -172,24 +169,22 @@ struct WorldDataView: View {
             Button("Cancel") { store.cancel(pack) }
                 .buttonStyle(.borderless)
         case .verifying:
-            ProgressView()
+            WSProgress()
         default:
             switch store.status(of: pack) {
             case .notInstalled:
                 Button("Download") { store.download(pack) }
-                    .buttonStyle(.bordered)
+                    .wsBordered()
             case .updateAvailable:
                 Button("Update") { store.download(pack) }
-                    .buttonStyle(.borderedProminent)
+                    .wsBorderedProminent()
             case .upToDate:
-                Menu {
-                    Button("Remove", role: .destructive) {
-                        confirmRemove = store.installed[pack.id]
-                    }
-                } label: {
-                    Label("Installed", systemImage: "checkmark.circle.fill")
-                        .labelStyle(.titleAndIcon)
-                        .foregroundStyle(Theme.accent)
+                WSMenu(items: [
+                    WSMenuItem("Remove", destructive: true) { confirmRemove = store.installed[pack.id] },
+                ]) {
+                    WSLabel("Installed", systemImage: "checkmark.circle.fill")
+                        .wsTitleAndIcon()
+                        .foregroundColor(Theme.accent)
                 }
             }
         }
@@ -217,11 +212,11 @@ struct WorldDataView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(pack.name)
                 Text(ByteCountFormatter.string(fromByteCount: pack.bytes, countStyle: .file))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundColor(.secondary)
             }
             Spacer()
             if !pack.bundled {
-                Button("Remove", role: .destructive) { confirmRemove = pack }
+                Button("Remove", wsRole: .destructive) { confirmRemove = pack }
                     .buttonStyle(.borderless)
             }
         }

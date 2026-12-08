@@ -129,12 +129,12 @@ struct OSMLinksView: View {
             // app's tab/navigation setup.
             Section {
                 HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").foregroundColor(.secondary)
                     TextField("Country or state", text: $query)
                         .autocorrectionDisabled()
                     if !query.isEmpty {
                         Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
                         }
                         .buttonStyle(.borderless)
                     }
@@ -143,30 +143,23 @@ struct OSMLinksView: View {
             section("Countries", Self.countries)
             section("United States", Self.usStates)
         }
-        .navigationTitle("OpenStreetMap")
-        .confirmationDialog("Remove \(confirmRemove?.name ?? "")?",
-                            isPresented: Binding(get: { confirmRemove != nil },
-                                                 set: { if !$0 { confirmRemove = nil } }),
-                            titleVisibility: .visible) {
-            Button("Remove", role: .destructive) {
-                if let id = confirmRemove?.id { store.remove(id: id) }
-                confirmRemove = nil
-            }
-        } message: {
-            Text("Its stops and gyms disappear from the map. You can add it again.")
+        .wsTitle("OpenStreetMap")
+        .wsConfirm("Remove \(confirmRemove?.name ?? "")?",
+                   isPresented: Binding(get: { confirmRemove != nil },
+                                        set: { if !$0 { confirmRemove = nil } }),
+                   button: "Remove", destructive: true,
+                   message: "Its stops and gyms disappear from the map. You can add it again.") {
+            if let id = confirmRemove?.id { store.remove(id: id) }
+            confirmRemove = nil
         }
-        .confirmationDialog("Add \(confirmAdd?.name ?? "")?",
-                            isPresented: Binding(get: { confirmAdd != nil },
-                                                 set: { if !$0 { confirmAdd = nil } }),
-                            titleVisibility: .visible) {
-            Button("Download and Add") {
-                if let add = confirmAdd {
-                    store.importOSM(from: add.url, name: add.name, region: add.region)
-                }
-                confirmAdd = nil
+        .wsConfirm("Add \(confirmAdd?.name ?? "")?",
+                   isPresented: Binding(get: { confirmAdd != nil },
+                                        set: { if !$0 { confirmAdd = nil } }),
+                   button: "Download and Add", destructive: false, message: addMessage) {
+            if let add = confirmAdd {
+                store.importOSM(from: add.url, name: add.name, region: add.region)
             }
-        } message: {
-            Text(addMessage)
+            confirmAdd = nil
         }
     }
 
@@ -189,10 +182,10 @@ struct OSMLinksView: View {
         Task {
             var request = URLRequest(url: url)
             request.httpMethod = "HEAD"
-            var length = try? await URLSession.shared.data(for: request).1.expectedContentLength
+            var length = try? await URLSession.shared.wsData(for: request).1.expectedContentLength
             if length == nil, let dated = await OSMImport.datedExtract(for: url) {
                 request.url = dated
-                length = try? await URLSession.shared.data(for: request).1.expectedContentLength
+                length = try? await URLSession.shared.wsData(for: request).1.expectedContentLength
             }
             guard confirmAdd?.url == url else { return }
             if let length, length > 0 {
@@ -242,7 +235,7 @@ struct OSMLinksView: View {
                     OSMPhaseView(phase: phase)
                 } else {
                     Text(region + "-latest.osm.pbf")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundColor(.secondary)
                 }
             }
             Spacer(minLength: 8)
@@ -250,20 +243,20 @@ struct OSMLinksView: View {
                 Button("Cancel") { store.cancel(id: id) }
                     .buttonStyle(.borderless)
             } else if installed {
-                Label("Added", systemImage: "checkmark.circle.fill")
-                    .labelStyle(.titleAndIcon)
+                WSLabel("Added", systemImage: "checkmark.circle.fill")
+                    .wsTitleAndIcon()
                     .font(.subheadline)
-                    .foregroundStyle(Theme.accent)
+                    .foregroundColor(Theme.accent)
             } else {
                 Button {
                     askToAdd(name, region, url)
                 } label: {
                     Image(systemName: "arrow.down.circle")
-                        .font(.title3)
-                        .foregroundStyle(Theme.accent)
+                        .font(.wsTitle3)
+                        .foregroundColor(Theme.accent)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel("Add \(name)")
+                .wsA11yLabel("Add \(name)")
             }
         }
         .contentShape(Rectangle())
@@ -275,23 +268,23 @@ struct OSMLinksView: View {
                 Button {
                     askToAdd(name, region, url)
                 } label: {
-                    Label("Update from OpenStreetMap", systemImage: "arrow.clockwise")
+                    WSLabel("Update from OpenStreetMap", systemImage: "arrow.clockwise")
                 }
-                Button(role: .destructive) {
+                Button(wsRole: .destructive) {
                     confirmRemove = (id, name)
                 } label: {
-                    Label("Remove", systemImage: "trash")
+                    WSLabel("Remove", systemImage: "trash")
                 }
             }
-            Link(destination: url) {
-                Label("Open Link in Safari", systemImage: "safari")
+            WSLink(destination: url) {
+                WSLabel("Open Link in Safari", systemImage: "safari")
             }
             Button {
                 UIPasteboard.general.url = url
             } label: {
-                Label("Copy Link", systemImage: "doc.on.doc")
+                WSLabel("Copy Link", systemImage: "doc.on.doc")
             }
-            ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+            WSShareLink(item: url) { WSLabel("Share", systemImage: "square.and.arrow.up") }
         }
     }
 }
@@ -305,18 +298,18 @@ struct OSMPhaseView: View {
         case .downloading(let fraction):
             VStack(alignment: .leading, spacing: 3) {
                 Text("Downloading… \(Int(fraction * 100))%")
-                    .font(.caption).foregroundStyle(.secondary)
-                ProgressView(value: fraction).tint(Theme.accent)
+                    .font(.caption).foregroundColor(.secondary)
+                WSProgress(value: fraction).wsTint(Theme.accent)
             }
         case .converting(let fraction, let text):
             VStack(alignment: .leading, spacing: 3) {
-                Text(text).font(.caption).foregroundStyle(.secondary)
-                ProgressView(value: fraction).tint(Theme.accent)
+                Text(text).font(.caption).foregroundColor(.secondary)
+                WSProgress(value: fraction).wsTint(Theme.accent)
             }
         case .verifying:
-            Text("Checking…").font(.caption).foregroundStyle(.secondary)
+            Text("Checking…").font(.caption).foregroundColor(.secondary)
         case .failed(let message):
-            Text(message).font(.caption).foregroundStyle(Theme.bad)
+            Text(message).font(.caption).foregroundColor(Theme.bad)
         case nil:
             EmptyView()
         }

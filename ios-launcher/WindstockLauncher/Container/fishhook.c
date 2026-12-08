@@ -75,6 +75,8 @@ static vm_prot_t get_protection(void *addr) {
   return VM_PROT_READ;
 }
 
+int ws_fishhook_skipped = 0;
+
 static void perform_rebinding_with_section(struct rebindings_entry *rebindings,
                                            section_t *section, intptr_t slide,
                                            nlist_t *symtab, char *strtab,
@@ -85,7 +87,14 @@ static void perform_rebinding_with_section(struct rebindings_entry *rebindings,
   vm_prot_t oldProtection = VM_PROT_READ;
   if (isDataConst) {
     oldProtection = get_protection(indirect_symbol_bindings);
-    mprotect(indirect_symbol_bindings, section->size, PROT_READ | PROT_WRITE);
+    // VM_PROT_COPY makes a private writable copy even when the segment's max
+    // protection is read-only (0.67 image). If that still fails, skip the
+    // section instead of faulting inside dyld's add-image callback.
+    kern_return_t kr = vm_protect(mach_task_self(),
+        (vm_address_t)indirect_symbol_bindings & ~(vm_address_t)(PAGE_SIZE - 1),
+        (((vm_address_t)indirect_symbol_bindings & (PAGE_SIZE - 1)) + section->size + PAGE_SIZE - 1) & ~(vm_size_t)(PAGE_SIZE - 1),
+        0, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+    if (kr != KERN_SUCCESS) { ws_fishhook_skipped++; return; }
   }
   for (uint i = 0; i < section->size / sizeof(void *); i++) {
     uint32_t symtab_index = indirect_symbol_indices[i];

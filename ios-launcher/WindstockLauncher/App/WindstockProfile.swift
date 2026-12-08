@@ -78,7 +78,7 @@ final class WindstockProfile: ObservableObject {
         Task {
             var request = URLRequest(url: url)
             request.timeoutInterval = 10
-            guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+            guard let (data, response) = try? await URLSession.shared.wsData(for: request) else {
                 return              // tunnel not up yet / offline: keep the last one
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -206,7 +206,7 @@ final class WindstockNews: ObservableObject {
             var request = URLRequest(url: url)
             request.timeoutInterval = 10
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
+            guard let (data, response) = try? await URLSession.shared.wsData(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let raw = body["items"] as? [[String: Any]] else { return }

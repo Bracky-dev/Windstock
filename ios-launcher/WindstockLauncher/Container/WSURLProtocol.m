@@ -68,6 +68,8 @@ static void ws_swizzle_configurations(void) {
 /// Passing through untouched and only reporting the outcome.
 @property (nonatomic, assign) BOOL observing;
 @property (nonatomic, assign) long long observedBytes;
+/// The server answered with a redirect, which went back to the game's own session.
+@property (nonatomic, assign) BOOL redirected;
 /// Map tiles only: the request body and Google's answer, kept so they can be saved
 /// (ws_capture_tile) and decoded on the Mac -- to see what the live tiles contain.
 @property (nonatomic, strong) NSData *capturedRequest;
@@ -318,9 +320,42 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
     handler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
 }
 
+// A redirect goes back to the GAME, not followed here. Following it inside this
+// private session sent the hop past the interception (0.67's SSO: POST /sso/login ->
+// 302 callbackAuthorize?ticket=...), the connection dropped, and the client never saw
+// the ticket -- "fails to auth". Handing it over lets the game's own session decide,
+// and its follow-up request comes back through this protocol like any other.
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+        newRequest:(NSURLRequest *)request
+ completionHandler:(void (^)(NSURLRequest *))handler {
+    if (self.observing) { handler(request); return; }    // not ours: behave as before
+    NSMutableURLRequest *next = [request mutableCopy];
+    [NSURLProtocol removePropertyForKey:kHandled inRequest:next];
+    [next setValue:nil forHTTPHeaderField:@"Host"];
+    // A relative Location resolved against the loopback address we dialled: put the
+    // name the game asked for back, so the follow-up is intercepted again.
+    NSString *target = gTargetHost ?: @"127.0.0.1";
+    if ([next.URL.host isEqualToString:target]) {
+        NSURLComponents *c = [NSURLComponents componentsWithURL:next.URL resolvingAgainstBaseURL:NO];
+        c.host = self.request.URL.host;
+        c.port = self.request.URL.port;
+        next.URL = c.URL;
+    }
+    WSLog(@"net", @"redirect %ld -> %@ (handed to the game)", (long)response.statusCode,
+          next.URL.absoluteString);
+    self.redirected = YES;
+    handler(nil);
+    [task cancel];
+    [self.client URLProtocol:self wasRedirectedToRequest:next redirectResponse:response];
+    [self.client URLProtocol:self didFailWithError:
+        [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]];
+}
+
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
 didReceiveResponse:(NSURLResponse *)response
  completionHandler:(void (^)(NSURLSessionResponseDisposition))handler {
+    if (self.redirected) { handler(NSURLSessionResponseCancel); return; }
     if (self.observing && [response isKindOfClass:NSHTTPURLResponse.class]) {
         NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
         WSLog(@"net", @"observed %ld %@ (%@)", (long)http.statusCode,
@@ -334,6 +369,7 @@ didReceiveResponse:(NSURLResponse *)response
 
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
     didReceiveData:(NSData *)data {
+    if (self.redirected) return;
     if (self.observing) self.observedBytes += (long long)data.length;
     [self.capturedResponse appendData:data];
     [self.client URLProtocol:self didLoadData:data];
@@ -341,6 +377,7 @@ didReceiveResponse:(NSURLResponse *)response
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
 didCompleteWithError:(NSError *)error {
+    if (self.redirected) return;                 // already reported to the client
     if (error) {
         WSLog(@"net", @"request failed: %@%@", error.localizedDescription,
               self.observing ? @" (observed)" : @"");

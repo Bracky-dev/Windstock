@@ -95,8 +95,21 @@ void WSContainerBootstrap(void) {
     char profile[256];
     ws_read_profile(profile, sizeof profile);
 
+    // Full edition: the 0.67 client (0.71 server) gets its own home, never the 0.35
+    // game's. active_game.txt is only ever written by the full launcher.
+    const char *suffix = "";
+    {
+        char gpath[PATH_MAX];
+        snprintf(gpath, sizeof gpath, "%s/active_game.txt", launcherRoot);
+        FILE *gf = fopen(gpath, "r");
+        if (gf) {
+            char g[16] = {0};
+            if (fgets(g, sizeof g, gf) && strncmp(g, "071", 3) == 0) suffix = "-071";
+            fclose(gf);
+        }
+    }
     char container[PATH_MAX];
-    snprintf(container, sizeof container, "%s/Documents/Containers/%s", gRealHome, profile);
+    snprintf(container, sizeof container, "%s/Documents/Containers/%s%s", gRealHome, profile, suffix);
 
     static const char *subdirs[] = {
         "Documents", "tmp", "Library", "Library/Caches", "Library/Preferences",

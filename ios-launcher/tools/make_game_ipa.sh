@@ -20,7 +20,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-OUT="${1:-$HERE/build/Windstock-Game${RAIDS:+-Raids}.ipa}"   # RAIDS=1 never overwrites the main one
+OUT="${1:-$HERE/build/Windstock-Game.ipa}"
 GAME_IPA="${GAME_IPA:-$ROOT/RELEASE/pokemon-go-0.35-windstock.ipa}"
 TWEAK_SRC="$ROOT/work/mods/ios-tweak-035"
 MIN_IOS="${MIN_IOS:-9.0}"
@@ -40,8 +40,7 @@ cp "$TWEAK_SRC"/Makefile "$TWEAK_SRC"/control "$TWEAK_SRC"/windstock.plist \
 # The 16.5 SDK from Theos, not Xcode's: the iOS 27 SDK's libc++ headers refuse
 # deployment targets below iOS 12. -Wunguarded-availability makes any API newer
 # than MIN_IOS without a Compat.inc.h fallback an error here.
-# RAIDS=1 ./make_game_ipa.sh = the separate raids build (raid screens on in the tweak).
-(cd "$WORK/tweak" && THEOS="${THEOS:-$HOME/theos}" make -s FINALPACKAGE=1 ${RAIDS:+RAIDS=$RAIDS} \
+(cd "$WORK/tweak" && THEOS="${THEOS:-$HOME/theos}" make -s FINALPACKAGE=1 \
     TARGET="iphone:clang:16.5:$MIN_IOS" \
     ADDITIONAL_CFLAGS="-Wunguarded-availability" \
     TARGET_CODESIGN=codesign TARGET_CODESIGN_FLAGS="-f -s -" >/dev/null)
@@ -65,8 +64,8 @@ rm -rf "$APP/_CodeSignature" "$APP/embedded.mobileprovision" "$APP/archived-expa
 # Same game data the launcher embeds (embed_guest.sh): custom medals + night music.
 BADGES="$ROOT/work/tools/patch_badges.py"
 if python3 -c "import UnityPy, Crypto, numpy" 2>/dev/null; then
-    echo "==> custom medals${RAIDS:+ + 0.71 gym screens}"
-    WS_GYMS071="${RAIDS:-}" python3 "$BADGES" "$APP" | sed 's/^/    /'
+    echo "==> custom medals"
+    python3 "$BADGES" "$APP" | sed 's/^/    /'
 else
     echo "    (no UnityPy/pycryptodome/numpy -- custom medals left unpatched)"
 fi
@@ -76,12 +75,6 @@ if ls "$NIGHT"/windstock_*night.* >/dev/null 2>&1; then
     cp "$NIGHT"/windstock_*_halloween.* "$APP/" 2>/dev/null || true
     echo "==> night music"
 fi
-# RAIDS=1: 0.71's raid music + art (windstock_music_1xx_raid_*, windstock_raid_*), raids build only
-if [ -n "${RAIDS:-}" ] && ls "$ROOT/work/port071/assets/"windstock_* >/dev/null 2>&1; then
-    cp "$ROOT/work/port071/assets/"windstock_* "$APP/"
-    echo "==> 0.71 raid music + art ($(ls "$ROOT/work/port071/assets/"windstock_* | wc -l | tr -d ' ') files)"
-fi
-
 echo "==> Frameworks/"
 mkdir -p "$APP/Frameworks"
 cp "$ROOT/work/mods/ios-link/WSLink.dylib" "$APP/Frameworks/WSLink.dylib"
@@ -109,7 +102,7 @@ p["UIDeviceFamily"] = [1, 2]      # iPads too
 p["MinimumOSVersion"] = min_ios
 p["CFBundleIdentifier"] = bundle_id
 p["CFBundleVersion"] = build
-p["CFBundleShortVersionString"] = "1.5"
+p["CFBundleShortVersionString"] = "2.0"
 p["CFBundleDisplayName"] = p["CFBundleName"] = "Windstock"
 # The tweak's web views load http://127.0.0.1:8080 (WSLink's relay), and the relay
 # itself talks https to an IP address. NEVER NSAllowsLocalNetworking alongside:

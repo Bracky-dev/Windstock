@@ -5,7 +5,7 @@ import Foundation
 ///     { "version": 1, "mods": { "<key>": bool }, "values": { "<key>": number },
 ///       "web": "http://ip:port" (optional) }
 struct ModsConfig: Codable, Equatable {
-    var version: Int = 1
+    var version: Int = ModsConfig.currentVersion
     var mods: [String: Bool] = [:]
     var values: [String: Double] = [:]
     /// Where the tweak's web views go (the Radar map, the Help Center), e.g.
@@ -14,9 +14,12 @@ struct ModsConfig: Codable, Equatable {
     /// and they need the real address. Set by LauncherModel from the server mode.
     var web: String?
 
+    /// 2 (2026-11-14): 60 FPS became opt-in -- older phones overheated and stuttered at 60.
+    static let currentVersion = 2
+
     static var defaults: ModsConfig {
         var config = ModsConfig()
-        for mod in ModsCatalog.all {
+        for mod in ModsCatalog.allKnown {
             config.mods[mod.key] = mod.defaultOn
         }
         config.values[ModsCatalog.nightStartHour] = 19
@@ -49,13 +52,17 @@ final class ModsStore {
             // Merge, so a mod added in a later build shows up with its default
             // rather than silently missing.
             var merged = decoded
-            for mod in ModsCatalog.all where merged.mods[mod.key] == nil {
+            if merged.version < 2 {                 // one-time: 60 FPS is opt-in now
+                merged.mods["fps60"] = false
+                merged.version = 2
+            }
+            for mod in ModsCatalog.allKnown where merged.mods[mod.key] == nil {
                 merged.mods[mod.key] = mod.defaultOn
             }
             // Drop keys from mods that no longer exist, so a config written by
             // an older build does not keep a dropped mod alive in the file the
             // tweak reads.
-            let known = Set(ModsCatalog.all.map(\.key))
+            let known = Set(ModsCatalog.allKnown.map(\.key))
             merged.mods = merged.mods.filter { known.contains($0.key) }
             for (key, value) in ModsConfig.defaults.values where merged.values[key] == nil {
                 merged.values[key] = value
@@ -64,6 +71,18 @@ final class ModsStore {
         } else {
             config = .defaults
         }
+    }
+
+    /// The guest container's copy only (Vanilla: one run with different switches,
+    /// the launcher's own mods.json left as the user set it).
+    func saveGuestOnly(_ config: ModsConfig, profile: String) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(config) else { return }
+        let guestDocs = (WSPaths.container(forProfile: profile) as NSString).appendingPathComponent("Documents")
+        try? FileManager.default.createDirectory(atPath: guestDocs, withIntermediateDirectories: true)
+        try? data.write(to: URL(fileURLWithPath: (guestDocs as NSString)
+            .appendingPathComponent("windstock-mods.json")), options: .atomic)
     }
 
     @discardableResult

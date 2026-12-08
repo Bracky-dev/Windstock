@@ -11,27 +11,25 @@ import WebKit
 /// in SwiftUI and then having two versions to keep in step.
 struct GameEditorView: View {
     let port: UInt16
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) private var wsPresentation
+    private var dismiss: WSDismiss { WSDismiss(presentation: wsPresentation) }
     @State private var reloadToken = 0
 
     var body: some View {
-        NavigationStack {
+        WSNavStack {
             WebView(url: url, reloadToken: reloadToken)
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle("Game Editor")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { dismiss() }
+                .edgesIgnoringSafeArea(.bottom)
+                .wsTitle("Game Editor")
+                .wsTitleMode(.inline)
+                .wsNavButtons(leading: {
+                    Button("Done") { dismiss() }
+                }, trailing: {
+                    Button {
+                        reloadToken += 1
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
                     }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            reloadToken += 1
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                    }
-                }
+                })
         }
     }
 

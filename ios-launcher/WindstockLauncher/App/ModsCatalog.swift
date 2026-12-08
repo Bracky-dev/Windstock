@@ -61,14 +61,62 @@ enum ModsCatalog {
             ModDescriptor("sound_packs", "Sound Packs",
                           "Plays your own music and effect files from the pack folder."),
             ModDescriptor("fps60", "60 FPS",
-                          "Unlocks the frame rate because the game caps at 30. (normally)"),
+                          "Unlocks the frame rate because the game caps at 30. Smoother, but older phones get hot and can stutter.",
+                          defaultOn: false),
         ]),
     ]
 
+    /// Mods that exist for the 0.71 game (work/mods/ios-trust/WSMods071.m). Shinies are
+    /// vanilla there, so that switch never shows. Grows as each mod is ported.
+    /// "research" (Research + Windstock Hub + Friends, work/mods/ios-trust/WSResearch071.mm)
+    /// needs no mass_transfer there: sections(for:) drops requirements that aren't ported.
+    /// 2026-11-20: mods back on 0.71; Quick Catch + Back to Launcher ported. Mass Transfer is
+    /// vanilla there (0.67 multi-select; server071 releases every id).
+    static let ported071: Set<String> = ["fps60", "research", "quick_catch", "launcher_button",
+                                         "appraisal_ivs", "night_music", "sound_packs",
+                                         "keep_ball071", "weather_tint"]
+
+    /// Switches only the 0.71 game has (0.35 keeps Keep Ball as a Settings row in the game and
+    /// its weather tint is not a switch there).
+    static let only071: [ModSection] = [
+        ModSection(title: "Gameplay", mods: [
+            ModDescriptor("keep_ball071", "Keep Ball",   // own key: 0.35 reads "keep_ball" (default on) for its Settings row
+                          "The ball you threw last (say an Ultra Ball) is still picked in the next encounter.",
+                          defaultOn: false),
+        ]),
+        ModSection(title: "Presentation", mods: [
+            ModDescriptor("weather_tint", "Weather Colours",
+                          "The ground, sky and catch backdrop take the weather's colour."),
+        ]),
+    ]
+
+    /// The sections for the game the launcher will start.
+    static func sections(for game: String) -> [ModSection] {
+        guard game == "071" else { return sections }
+        return sections.compactMap { sec in
+            let mods = sec.mods.filter { ported071.contains($0.key) }.map {
+                ModDescriptor($0.key, $0.title, $0.blurb, defaultOn: $0.defaultOn,
+                              requires: $0.requires.filter { ported071.contains($0) })
+            }
+            let extra = only071.first { $0.title == sec.title }?.mods ?? []
+            let all = mods + extra
+            return all.isEmpty ? nil : ModSection(title: sec.title, mods: all)
+        }
+    }
+
     static let all: [ModDescriptor] = sections.flatMap(\.mods)
 
+    /// Switches kept out of the Mods screen -- only in the Dev menu (10 taps on Version).
+    static let freeCamera = "free_camera"
+    static let hidden: [ModDescriptor] = [
+        ModDescriptor(freeCamera, "Free Camera", "Camera button on every screen: joysticks to fly the camera.",
+                      defaultOn: false),
+    ]
+    /// Everything the tweak may read, shown or not.
+    static let allKnown: [ModDescriptor] = all + hidden + only071.flatMap(\.mods)
+
     static func descriptor(for key: String) -> ModDescriptor? {
-        all.first { $0.key == key }
+        allKnown.first { $0.key == key }
     }
 
     /// Tunables the tweak reads out of the "values" section.

@@ -8,14 +8,21 @@ enum Distribution {
     static let worldCatalogURL = ""
     /// The public Windstock server's "IP:port" pre-filled in Server > Windstock
     /// Online (the Windstock VPS). Players can always type their own.
-    static let onlineAddress = "2.29.24.78:8888"
+    static let onlineAddress = "129.121.177.143:8888"
+    /// Where the full launcher downloads its servers (servers.json + the packs),
+    /// in the order tried. The GitHub release is the source of truth; the website
+    /// mirrors the same files. Must end in "/".
+    static let serverPackBases = [
+        "https://github.com/Bracky-dev/autoupdatewindstock/releases/latest/download/",
+        "https://windstock.org/servers/",
+    ]
 }
 
 struct TutorialView: View {
     @EnvironmentObject private var model: LauncherModel
 
     var body: some View {
-        NavigationStack {
+        WSNavStack {
             ScrollView {
                 VStack(spacing: 18) {
                     install
@@ -25,7 +32,7 @@ struct TutorialView: View {
                 }
                 .padding(16)
             }
-            .navigationTitle("How to use it")
+            .wsTitle("How to use it")
             .background(Color(UIColor.systemGroupedBackground))
         }
     }
@@ -147,12 +154,12 @@ private struct Step: View {
                 .font(.footnote.weight(.bold))
                 .frame(width: 24, height: 24)
                 .background(Circle().fill(Theme.accent.opacity(0.18)))
-                .foregroundStyle(Theme.accent)
+                .foregroundColor(Theme.accent)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(detail)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -171,12 +178,12 @@ private struct Trouble: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "questionmark.circle.fill")
-                .foregroundStyle(Theme.warn)
+                .foregroundColor(Theme.warn)
             VStack(alignment: .leading, spacing: 3) {
                 Text(symptom).font(.subheadline.weight(.semibold))
                 Text(fix)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

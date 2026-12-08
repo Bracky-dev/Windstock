@@ -112,7 +112,7 @@ final class WorldPackStore: ObservableObject {
         do {
             var request = URLRequest(url: url)
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.wsData(for: request)
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 catalogError = "The server answered \(http.statusCode)."
                 return
@@ -132,7 +132,7 @@ final class WorldPackStore: ObservableObject {
     /// The catalog entry for the device's own country, if there is one --
     /// matched by English country name, which is what the packs are named.
     var suggested: WorldPack? {
-        guard let code = Locale.current.region?.identifier,
+        guard let code = Locale.current.wsRegionCode,
               let name = Locale(identifier: "en_US").localizedString(forRegionCode: code)
         else { return nil }
         return catalog.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
@@ -282,7 +282,7 @@ final class WorldPackStore: ObservableObject {
             let handle = try FileHandle(forReadingFrom: part)
             defer { try? handle.close() }
             var hasher = SHA256()
-            while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            while let chunk = handle.wsRead(upToCount: 1 << 20), !chunk.isEmpty {
                 hasher.update(data: chunk)
             }
             let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
@@ -519,7 +519,7 @@ final class WorldPackStore: ObservableObject {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+        while let chunk = handle.wsRead(upToCount: 1 << 20), !chunk.isEmpty {
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()

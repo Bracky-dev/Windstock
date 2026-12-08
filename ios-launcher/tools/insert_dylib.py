@@ -15,17 +15,23 @@ import struct
 import sys
 
 MH_MAGIC_64 = 0xFEEDFACF
+MH_MAGIC = 0xFEEDFACE          # thin 32-bit (armv7) binaries
+LC_SEGMENT = 0x1
 LC_SEGMENT_64 = 0x19
 LC_LOAD_DYLIB = 0xC
 LC_LOAD_WEAK_DYLIB = 0x80000018
 LC_CODE_SIGNATURE = 0x1D
 
 
+def header_size(data):
+    return 32 if struct.unpack_from("<I", data, 0)[0] == MH_MAGIC_64 else 28
+
+
 def load_commands(data):
-    magic, _cpu, _sub, _ft, ncmds, sizeofcmds, _flags, _res = struct.unpack_from("<8I", data, 0)
-    if magic != MH_MAGIC_64:
-        sys.exit("not a thin 64-bit Mach-O (lipo -thin arm64 first)")
-    off = 32
+    magic, _cpu, _sub, _ft, ncmds, sizeofcmds, _flags = struct.unpack_from("<7I", data, 0)
+    if magic not in (MH_MAGIC_64, MH_MAGIC):
+        sys.exit("not a thin Mach-O (lipo -thin arm64 / armv7 first)")
+    off = header_size(data)
     for _ in range(ncmds):
         cmd, size = struct.unpack_from("<2I", data, off)
         yield off, cmd, size
@@ -34,13 +40,14 @@ def load_commands(data):
 
 def first_section_offset(data):
     lowest = None
+    is64 = header_size(data) == 32
     for off, cmd, _size in load_commands(data):
-        if cmd != LC_SEGMENT_64:
+        if cmd != (LC_SEGMENT_64 if is64 else LC_SEGMENT):
             continue
-        nsects = struct.unpack_from("<I", data, off + 64)[0]
+        nsects = struct.unpack_from("<I", data, off + (64 if is64 else 48))[0]
         for i in range(nsects):
-            s = off + 72 + i * 80
-            sect_off = struct.unpack_from("<I", data, s + 48)[0]
+            s = off + (72 + i * 80 if is64 else 56 + i * 68)
+            sect_off = struct.unpack_from("<I", data, s + (48 if is64 else 40))[0]
             if sect_off and (lowest is None or sect_off < lowest):
                 lowest = sect_off
     return lowest
@@ -69,7 +76,7 @@ def insert(path, dylibs):
         cmd += name + b"\0" * (size - 24 - len(name))
 
         ncmds, sizeofcmds = struct.unpack_from("<2I", data, 16)
-        end = 32 + sizeofcmds
+        end = header_size(data) + sizeofcmds
         room = first_section_offset(data) - end
         if room < size:
             sys.exit(f"no room for {dylib}: {room} bytes free, {size} needed")

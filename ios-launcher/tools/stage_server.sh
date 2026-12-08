@@ -3,7 +3,7 @@
 #
 # The server lives in work/server, NOT the stale top-level server/ copy. That
 # copy is a Sep-14 release snapshot missing research.py, shiny.py, weather.py,
-# leveling.py, raidlobby.py, soundpacks.py and biomes.py, and its protocol.py
+# leveling.py, soundpacks.py and biomes.py, and its protocol.py
 # is half the size. Staging it is what shipped a launcher with no Field
 # Research, no calendar, no shiny, no onboarding and the wrong spawn tables --
 # the tweak polls /research/ping and /shiny/state, and the old server answers
@@ -21,8 +21,11 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-SERVER="$(cd "$HERE/.." && pwd)/work/server"
-OUT="$HERE/Staging/PythonServer"
+# SERVER_SRC / OUT_DIR / ASSET_DIRS let make_server_packs.sh stage the 0.71 fork
+# (and put the result somewhere other than the app bundle's staging folder).
+SERVER="${SERVER_SRC:-$(cd "$HERE/.." && pwd)/work/server}"
+OUT="${OUT_DIR:-$HERE/Staging/PythonServer}"
+ASSET_DIRS="${ASSET_DIRS:-assets_ios}"
 WITH_WORLD=0
 [ "${1:-}" = "--with-world" ] && WITH_WORLD=1
 
@@ -37,7 +40,7 @@ for f in "$SERVER"/*.py; do
     # frida_*.py and probe_run.py import frida, which has no iOS wheel; they are
     # desktop debugging tools and nothing in the server imports them.
     case "$name" in
-        frida_*.py|probe_run.py|dupe_test.py|setup_*.py|gen_certs.py) continue ;;
+        frida_*.py|probe_run.py|dupe_test.py|setup_*.py|gen_certs.py|stress_app.py|test_*.py|hidencloud_start.py|logcheck.py|build_icons071.py|port_bundles071.py|add_raid_mons.py|remove_mons.py) continue ;;
         # server_gui.py is the desktop tkinter window and imports tkinter.
         # poidownload.py and the fetch_* helpers DO ship: downloads_ui imports
         # poidownload at module scope, so leaving it out made the editor's
@@ -79,13 +82,13 @@ rm -f "$OUT/certs/ca.key" "$OUT/certs/ca.srl" "$OUT/certs/server.csr" \
       "$OUT/certs/server.crt.oldbak"
 
 echo "==> assets (iOS bundle set only)"
-cp -R "$SERVER/assets_ios" "$OUT/assets_ios"
+for d in $ASSET_DIRS; do cp -R "$SERVER/$d" "$OUT/$d"; done
 cp -R "$SERVER/shopicons" "$OUT/shopicons"
 # Leaflet, vendored. The World Manager used to pull it from unpkg.com, so on a
 # phone with no internet the map library never arrived, the first L.map() threw,
 # and every control below it on the page stopped working.
 cp -R "$SERVER/webassets" "$OUT/webassets"
-cp "$SERVER/game_master.bin" "$OUT/" 2>/dev/null || true
+for f in "$SERVER"/game_master*.bin; do [ -f "$f" ] && cp "$f" "$OUT/"; done; true
 
 echo "==> settings help"
 # Per-setting prose for the app's native settings screen. Without it the UI
@@ -107,7 +110,7 @@ done
 
 echo "==> seed data"
 mkdir -p "$OUT/seed-data"
-for f in settings.json places.json events.json gyms.json lures.json raid.json \
+for f in settings.json places.json events.json \
          nominations.json; do
     [ -f "$SERVER/data/$f" ] && cp "$SERVER/data/$f" "$OUT/seed-data/"
 done
@@ -125,6 +128,11 @@ d["forts"], d["spawns"] = [], []
 json.dump(d, open(p, "w"), indent=1)
 print(f"    stripped {n} hand-placed fort(s)/spawn(s) from the shipped places.json")
 PYEOF
+fi
+# Nominations carry the nominating player's name: same rule, not shipped. The
+# server treats a missing file as "no nominations".
+if [ "${KEEP_PLACES:-0}" != "1" ]; then
+    rm -f "$OUT/seed-data/nominations.json"
 fi
 if [ "$WITH_WORLD" = "1" ]; then
     # NOT the raw JSON, and NOT in seed-data. json.load of osm_forts.json +

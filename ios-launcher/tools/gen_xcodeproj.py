@@ -87,6 +87,7 @@ SOURCES = {
     ],
     "App": [
         "WindstockLauncher/App/AppDelegate.swift",
+        "WindstockLauncher/App/LegacyCompat.swift",
         "WindstockLauncher/App/SceneDelegate.swift",
         "WindstockLauncher/App/Logging.swift",
         "WindstockLauncher/App/LauncherPrefs.swift",
@@ -99,6 +100,8 @@ SOURCES = {
         "WindstockLauncher/App/PlayView.swift",
         "WindstockLauncher/App/ModsView.swift",
         "WindstockLauncher/App/ServerView.swift",
+        "WindstockLauncher/App/ServerPacks.swift",
+        "WindstockLauncher/App/GameVersionSection.swift",
         "WindstockLauncher/App/SettingsView.swift",
         "WindstockLauncher/App/GameEditorView.swift",
         "WindstockLauncher/App/WorldPacks.swift",
@@ -432,7 +435,7 @@ def main():
         "GENERATE_INFOPLIST_FILE": "NO",
         "INFOPLIST_FILE": '"WindstockLauncher/Support/Info.plist"',
         "LD_RUNPATH_SEARCH_PATHS": '("$(inherited)", "@executable_path/Frameworks", )',
-        "MARKETING_VERSION": "1.5",
+        "MARKETING_VERSION": "2.1",
         "PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID,
         "PRODUCT_NAME": '"$(TARGET_NAME)"',
         "SWIFT_OBJC_BRIDGING_HEADER":

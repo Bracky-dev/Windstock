@@ -40,6 +40,7 @@ final class UNUserNotificationCenterShim: NSObject, UNUserNotificationCenterDele
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification)
         async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+        if #available(iOS 14, *) { return [.banner, .sound, .list] }
+        return [.alert, .sound]
     }
 }

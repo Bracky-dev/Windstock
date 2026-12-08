@@ -105,10 +105,10 @@ enum ProblemReport {
     static func tail(_ path: String, maxBytes: Int) -> String? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
+        let size = handle.wsSeekToEnd()
         let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
         try? handle.seek(toOffset: start)
-        guard let data = try? handle.readToEnd() else { return nil }
+        guard let data = handle.wsReadToEnd() else { return nil }
         var text = String(decoding: data, as: UTF8.self)
         if start > 0, let nl = text.firstIndex(of: "\n") { text = String(text[text.index(after: nl)...]) }
         return text
@@ -156,7 +156,7 @@ enum ProblemReport {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data, response: URLResponse
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            (data, response) = try await URLSession.shared.wsData(for: request)
         } catch {
             throw ReportError("Couldn't reach windstock.org. Check your connection and try again.")
         }
@@ -176,7 +176,8 @@ enum ProblemReport {
 
 struct ReportProblemView: View {
     @EnvironmentObject private var model: LauncherModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) private var wsPresentation
+    private var dismiss: WSDismiss { WSDismiss(presentation: wsPresentation) }
     var prefill = ""
     @State private var what = ""
     @State private var contact = ""
@@ -186,18 +187,18 @@ struct ReportProblemView: View {
     @State private var sentID: String?
 
     var body: some View {
-        NavigationStack {
+        WSNavStack {
             Form {
                 if let id = sentID {
                     Section {
-                        Label("Sent. Thanks!", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(Theme.accent)
+                        WSLabel("Sent. Thanks!", systemImage: "checkmark.circle.fill")
+                            .foregroundColor(Theme.accent)
                         Text("Report \(id). If you left a way to reach you, you'll hear back there.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundColor(.secondary)
                     }
                 } else {
                     Section {
-                        TextEditor(text: $what)
+                        WSTextEditor(text: $what)
                             .frame(minHeight: 120)
                     } header: {
                         Text("What went wrong?")
@@ -206,7 +207,7 @@ struct ReportProblemView: View {
                     }
                     Section {
                         TextField("Discord name or email (optional)", text: $contact)
-                            .textInputAutocapitalization(.never)
+                            .autocapitalization(.none)
                             .autocorrectionDisabled()
                         Toggle("Include the logs", isOn: $includeLogs)
                     } footer: {
@@ -214,27 +215,24 @@ struct ReportProblemView: View {
                              + "in them is rounded to about 10 km first, and passwords are never in them.")
                     }
                     if let error {
-                        Section { Text(error).foregroundStyle(Theme.bad) }
+                        Section { Text(error).foregroundColor(Theme.bad) }
                     }
                 }
             }
-            .navigationTitle("Report a problem")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(sentID == nil ? "Cancel" : "Done") { dismiss() }
-                }
+            .wsTitle("Report a problem")
+            .wsTitleMode(.inline)
+            .wsNavButtons(leading: {
+                Button(sentID == nil ? "Cancel" : "Done") { dismiss() }
+            }, trailing: {
                 if sentID == nil {
-                    ToolbarItem(placement: .confirmationAction) {
-                        if sending {
-                            ProgressView()
-                        } else {
-                            Button("Send") { send() }
-                                .disabled(what.trimmingCharacters(in: .whitespacesAndNewlines).count < 3)
-                        }
+                    if sending {
+                        WSProgress()
+                    } else {
+                        Button("Send") { send() }
+                            .disabled(what.trimmingCharacters(in: .whitespacesAndNewlines).count < 3)
                     }
                 }
-            }
+            })
             .onAppear { if what.isEmpty { what = prefill } }
         }
     }

@@ -30,6 +30,7 @@
 		5C2C56C5ACDC4991A7242279 /* AppLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE2E9F9F5D56F02091F6579C /* AppLibrary.swift */; };
 		1878D9752729CB5C630AEBB7 /* LoadTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E36D101147AE2BC592BCD56 /* LoadTest.swift */; };
 		A2CB41B057999B1C6AD12246 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488533B9BED3AB1B5B2C6483 /* AppDelegate.swift */; };
+		8D8E8EDD107488B4F201CF71 /* LegacyCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B23E75F5BDBF3BE7D06971E /* LegacyCompat.swift */; };
 		6E1FB9D80A749FF1C61163C3 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AD1842DC86BA77A99DCFA3 /* SceneDelegate.swift */; };
 		BED478CE274A1D475004B707 /* Logging.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95F6995F150788FC9CBCC6BA /* Logging.swift */; };
 		058613B6302D853D63ED1C11 /* LauncherPrefs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46011AA001184D9F4654A7D5 /* LauncherPrefs.swift */; };
@@ -42,6 +43,8 @@
 		6758E7CB0AB374E91EC418CF /* PlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4BF01874163C9BC3BF25A7 /* PlayView.swift */; };
 		BF5382634D01F4E7756DB1E6 /* ModsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80021BA26C4981874E0DA750 /* ModsView.swift */; };
 		409AE58F031104FDFADE8DC9 /* ServerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 975F5EDFCBCCB705F4374BBC /* ServerView.swift */; };
+		E58B7CE94144C50648FC491B /* ServerPacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9C0F15F4156F05EC484CCA /* ServerPacks.swift */; };
+		83310E274A8ABF57180AE1C3 /* GameVersionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDAFB1253506874461646135 /* GameVersionSection.swift */; };
 		94FFE9C29E3E42871144DF77 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8258BD63897DD811DA3230F /* SettingsView.swift */; };
 		D789D59A0289889D79E1BF0E /* GameEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C8CA58BF12AF9D27113787F /* GameEditorView.swift */; };
 		CB9CFC2F3E993B5DBEAA7706 /* WorldPacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = E71E98CD82146E14B9834E4B /* WorldPacks.swift */; };
@@ -89,6 +92,7 @@
 		CE2E9F9F5D56F02091F6579C /* AppLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppLibrary.swift"; path = "WindstockLauncher/Signing/AppLibrary.swift"; sourceTree = "<group>"; };
 		1E36D101147AE2BC592BCD56 /* LoadTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LoadTest.swift"; path = "WindstockLauncher/Signing/LoadTest.swift"; sourceTree = "<group>"; };
 		488533B9BED3AB1B5B2C6483 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppDelegate.swift"; path = "WindstockLauncher/App/AppDelegate.swift"; sourceTree = "<group>"; };
+		5B23E75F5BDBF3BE7D06971E /* LegacyCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LegacyCompat.swift"; path = "WindstockLauncher/App/LegacyCompat.swift"; sourceTree = "<group>"; };
 		A6AD1842DC86BA77A99DCFA3 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SceneDelegate.swift"; path = "WindstockLauncher/App/SceneDelegate.swift"; sourceTree = "<group>"; };
 		95F6995F150788FC9CBCC6BA /* Logging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Logging.swift"; path = "WindstockLauncher/App/Logging.swift"; sourceTree = "<group>"; };
 		46011AA001184D9F4654A7D5 /* LauncherPrefs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LauncherPrefs.swift"; path = "WindstockLauncher/App/LauncherPrefs.swift"; sourceTree = "<group>"; };
@@ -101,6 +105,8 @@
 		7D4BF01874163C9BC3BF25A7 /* PlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PlayView.swift"; path = "WindstockLauncher/App/PlayView.swift"; sourceTree = "<group>"; };
 		80021BA26C4981874E0DA750 /* ModsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ModsView.swift"; path = "WindstockLauncher/App/ModsView.swift"; sourceTree = "<group>"; };
 		975F5EDFCBCCB705F4374BBC /* ServerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ServerView.swift"; path = "WindstockLauncher/App/ServerView.swift"; sourceTree = "<group>"; };
+		0B9C0F15F4156F05EC484CCA /* ServerPacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ServerPacks.swift"; path = "WindstockLauncher/App/ServerPacks.swift"; sourceTree = "<group>"; };
+		CDAFB1253506874461646135 /* GameVersionSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameVersionSection.swift"; path = "WindstockLauncher/App/GameVersionSection.swift"; sourceTree = "<group>"; };
 		C8258BD63897DD811DA3230F /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsView.swift"; path = "WindstockLauncher/App/SettingsView.swift"; sourceTree = "<group>"; };
 		9C8CA58BF12AF9D27113787F /* GameEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameEditorView.swift"; path = "WindstockLauncher/App/GameEditorView.swift"; sourceTree = "<group>"; };
 		E71E98CD82146E14B9834E4B /* WorldPacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WorldPacks.swift"; path = "WindstockLauncher/App/WorldPacks.swift"; sourceTree = "<group>"; };
@@ -191,6 +197,7 @@
 			isa = PBXGroup;
 			children = (
 				488533B9BED3AB1B5B2C6483 /* AppDelegate.swift */,
+				5B23E75F5BDBF3BE7D06971E /* LegacyCompat.swift */,
 				A6AD1842DC86BA77A99DCFA3 /* SceneDelegate.swift */,
 				95F6995F150788FC9CBCC6BA /* Logging.swift */,
 				46011AA001184D9F4654A7D5 /* LauncherPrefs.swift */,
@@ -203,6 +210,8 @@
 				7D4BF01874163C9BC3BF25A7 /* PlayView.swift */,
 				80021BA26C4981874E0DA750 /* ModsView.swift */,
 				975F5EDFCBCCB705F4374BBC /* ServerView.swift */,
+				0B9C0F15F4156F05EC484CCA /* ServerPacks.swift */,
+				CDAFB1253506874461646135 /* GameVersionSection.swift */,
 				C8258BD63897DD811DA3230F /* SettingsView.swift */,
 				9C8CA58BF12AF9D27113787F /* GameEditorView.swift */,
 				E71E98CD82146E14B9834E4B /* WorldPacks.swift */,
@@ -349,6 +358,7 @@
 				5C2C56C5ACDC4991A7242279 /* AppLibrary.swift in Sources */,
 				1878D9752729CB5C630AEBB7 /* LoadTest.swift in Sources */,
 				A2CB41B057999B1C6AD12246 /* AppDelegate.swift in Sources */,
+				8D8E8EDD107488B4F201CF71 /* LegacyCompat.swift in Sources */,
 				6E1FB9D80A749FF1C61163C3 /* SceneDelegate.swift in Sources */,
 				BED478CE274A1D475004B707 /* Logging.swift in Sources */,
 				058613B6302D853D63ED1C11 /* LauncherPrefs.swift in Sources */,
@@ -361,6 +371,8 @@
 				6758E7CB0AB374E91EC418CF /* PlayView.swift in Sources */,
 				BF5382634D01F4E7756DB1E6 /* ModsView.swift in Sources */,
 				409AE58F031104FDFADE8DC9 /* ServerView.swift in Sources */,
+				E58B7CE94144C50648FC491B /* ServerPacks.swift in Sources */,
+				83310E274A8ABF57180AE1C3 /* GameVersionSection.swift in Sources */,
 				94FFE9C29E3E42871144DF77 /* SettingsView.swift in Sources */,
 				D789D59A0289889D79E1BF0E /* GameEditorView.swift in Sources */,
 				CB9CFC2F3E993B5DBEAA7706 /* WorldPacks.swift in Sources */,
@@ -494,14 +506,14 @@
 				CODE_SIGN_ENTITLEMENTS = "WindstockLauncher/Support/WindstockLauncher.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = QHP3HB45N8;
+				DEVELOPMENT_TEAM = 8BS6H8PUH2;
 				ENABLE_BITCODE = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(PROJECT_DIR)/Vendor", );
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "WindstockLauncher/Support/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", );
-				MARKETING_VERSION = 1.5;
+				MARKETING_VERSION = 2.1;
 				OTHER_LDFLAGS = ("$(inherited)", );
 				PRODUCT_BUNDLE_IDENTIFIER = com.windstock.launcher.QHP3HB45N8;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -518,14 +530,14 @@
 				CODE_SIGN_ENTITLEMENTS = "WindstockLauncher/Support/WindstockLauncher.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = QHP3HB45N8;
+				DEVELOPMENT_TEAM = 8BS6H8PUH2;
 				ENABLE_BITCODE = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(PROJECT_DIR)/Vendor", );
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "WindstockLauncher/Support/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", );
-				MARKETING_VERSION = 1.5;
+				MARKETING_VERSION = 2.1;
 				OTHER_LDFLAGS = ("$(inherited)", );
 				PRODUCT_BUNDLE_IDENTIFIER = com.windstock.launcher.QHP3HB45N8;
 				PRODUCT_NAME = "$(TARGET_NAME)";

@@ -43,7 +43,7 @@ struct SigningView: View {
     @State private var failed = false
 
     var body: some View {
-        Section("Signing certificate") {
+        Section(header: Text("Signing certificate")) {
             if let summary {
                 imported(summary)
             } else {
@@ -52,39 +52,32 @@ struct SigningView: View {
             if let message {
                 Text(message)
                     .font(.footnote)
-                    .foregroundStyle(failed ? Theme.bad : Theme.accent)
+                    .foregroundColor(failed ? Theme.bad : Theme.accent)
             }
         }
         .onAppear { summary = IdentitySummary.current }
-        .fileImporter(isPresented: $picking,
-                      allowedContentTypes: [.pkcs12, .data],
-                      allowsMultipleSelection: false,
-                      onCompletion: chose)
-        .alert("Password for the .p12", isPresented: $askingPassword) {
-            SecureField("Password", text: $password)
-            Button("Import", action: load)
-            Button("Cancel", role: .cancel) { pendingURL = nil }
-        } message: {
-            Text("AltStore and SideStore show this next to the export button.")
-        }
+        .wsFileImporter(isPresented: $picking, types: [".p12", "public.data"], onCompletion: chose)
+        .wsPasswordAlert("Password for the .p12", isPresented: $askingPassword, password: $password,
+                         message: "AltStore and SideStore show this next to the export button.",
+                         confirm: "Import", onConfirm: load, onCancel: { pendingURL = nil })
     }
 
     @ViewBuilder
     private func imported(_ summary: IdentitySummary) -> some View {
-        LabeledContent("Certificate", value: summary.commonName)
-        LabeledContent("Team", value: summary.teamID)
+        WSLabeledContent("Certificate", value: summary.commonName)
+        WSLabeledContent("Team", value: summary.teamID)
         if let notAfter = summary.notAfter {
-            LabeledContent("Expires",
-                           value: notAfter.formatted(date: .abbreviated, time: .omitted))
+            WSLabeledContent("Expires",
+                           value: WSFormat.mediumDate(notAfter))
         }
         if summary.isExpired {
-            Label("Expired — import a fresh one, then sign your games again.",
+            WSLabel("Expired — import a fresh one, then sign your games again.",
                   systemImage: "exclamationmark.triangle.fill")
                 .font(.footnote)
-                .foregroundStyle(Theme.bad)
+                .foregroundColor(Theme.bad)
         }
         Button("Replace it") { picking = true }
-        Button("Remove it", role: .destructive) {
+        Button("Remove it", wsRole: .destructive) {
             SigningIdentityStore.remove()
             self.summary = nil
             message = nil
@@ -101,7 +94,7 @@ struct SigningView: View {
                + "covered by the signature on the app itself. This is only for "
                + "re-signing a game you import yourself.")
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundColor(.secondary)
         Button("Import a .p12") { picking = true }
     }
 
@@ -136,6 +129,7 @@ struct SigningView: View {
     }
 }
 
+@available(iOS 14, *)
 extension UTType {
     static let pkcs12 = UTType(filenameExtension: "p12") ?? .data
 }

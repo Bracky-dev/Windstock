@@ -23,8 +23,26 @@ NS_ASSUME_NONNULL_BEGIN
 @property (class, readonly) NSString *launcherPrefsFile;
 /// <launcherRoot>/logs
 @property (class, readonly) NSString *logsDir;
-/// <launcherRoot>/server -- writable copy of the server's data dir.
+/// <launcherRoot>/server (0.35) or server071 (0.71) -- writable copy of the server's data dir.
 @property (class, readonly) NSString *serverDataDir;
+
+#pragma mark - editions and games
+
+/// YES for the "full" launcher (Info.plist WSEdition = full): both game clients are
+/// baked in, the Python servers are NOT -- they are downloaded into serversDir.
+/// The lite launcher has one game and its server in the bundle, as it always did.
+@property (class, readonly) BOOL isFullEdition;
+/// The game the launcher starts: "035" (the default) or "071" (the 0.67 client
+/// with the 0.71 server). Persisted in <launcherRoot>/active_game.txt so this
+/// layer can read it before any Swift state exists. Always "035" in the lite edition.
++ (NSString *)activeGame;
++ (void)setActiveGame:(NSString *)game;
+/// <launcherRoot>/servers -- one folder per downloaded server pack.
+@property (class, readonly) NSString *serversDir;
++ (NSString *)packDirForGame:(NSString *)game;
++ (BOOL)packInstalledForGame:(NSString *)game;
+/// Bundled 0.35 server (PythonServer/), nil when the app carries none.
+@property (class, readonly, nullable) NSString *bundledServerDir;
 
 /// <realHome>/Documents/Containers/<profile> -- the guest's fake home.
 + (NSString *)containerForProfile:(NSString *)profile;

@@ -62,7 +62,7 @@ enum OSMImport {
             try extractor.run(file, progress: progress, isCancelled: isCancelled)
         }
         progress(0.97, "Writing the pack…")
-        try PackWriter.write(extractor.forts, to: out, name: name, region: region)
+        try PackWriter.write(extractor.forts, parks: extractor.parks, to: out, name: name, region: region)
         let gyms = extractor.forts.reduce(0) { $0 + ($1.gym ? 1 : 0) }
         return Summary(forts: extractor.forts.count, gyms: gyms, scanned: extractor.scanned)
     }
@@ -98,7 +98,7 @@ enum OSMImport {
             request.httpMethod = "HEAD"
             request.setValue("Windstock-launcher/1.0", forHTTPHeaderField: "User-Agent")
             // A missing file fails here too (the same redirect loop).
-            if let response = try? await URLSession.shared.data(for: request).1 as? HTTPURLResponse,
+            if let response = try? await URLSession.shared.wsData(for: request).1 as? HTTPURLResponse,
                response.statusCode == 200 {
                 return url
             }
@@ -132,6 +132,69 @@ extension OSMImport {
         "stadium", "townhall", "park", "monument", "memorial", "museum",
         "castle", "attraction", "sports_centre", "recreation_ground"]
     static let gymEvery = 6
+    /// leisure values that count as a park for nests (tools/fetch_parks.py's set).
+    static let parkValues: Set<String> = ["park", "garden", "nature_reserve", "recreation_ground", "common"]
+
+    /// One park outline, rasterised like tools/fetch_parks.py: level-17 cells (~75 m)
+    /// for normal parks, level 15 for big ones (> 2 km²). Too-small parks are skipped:
+    /// the server ignores parks under spawns.nest_min_area_m2 (10,000 m²) anyway.
+    struct Park {
+        let id: Int64
+        let name: String
+        let lat: Double
+        let lng: Double
+        let area: Double
+        let level: Int
+        let cells: [Int64]
+
+        static func make(id: Int64, name: String, outline pts: [(Double, Double)]) -> Park? {
+            guard pts.count >= 4 else { return nil }
+            let lat0 = pts.map(\.0).reduce(0, +) / Double(pts.count)
+            let kx = 111_320.0 * max(0.2, cos(lat0 * .pi / 180)), ky = 110_540.0
+            var a = 0.0
+            for i in 0..<(pts.count - 1) {
+                a += (pts[i].1 * kx) * (pts[i + 1].0 * ky) - (pts[i + 1].1 * kx) * (pts[i].0 * ky)
+            }
+            let area = abs(a) / 2
+            guard area >= 5_000, area < 400_000_000 else { return nil }
+            let minLat = pts.map(\.0).min()!, maxLat = pts.map(\.0).max()!
+            let minLng = pts.map(\.1).min()!, maxLng = pts.map(\.1).max()!
+            let level = area > 2_000_000 ? 15 : 17
+            var stepM = level == 17 ? 30.0 : 120.0
+            // Never more than ~40k samples for one park.
+            let cells0 = ((maxLat - minLat) * ky / stepM) * ((maxLng - minLng) * kx / stepM)
+            if cells0 > 40_000 { stepM *= (cells0 / 40_000).squareRoot() }
+            let dLat = stepM / ky, dLng = stepM / kx
+            var cells = Set<Int64>()
+            var la = minLat + dLat / 2
+            while la < maxLat {
+                var lo = minLng + dLng / 2
+                while lo < maxLng {
+                    if inside(la, lo, pts) { cells.insert(S2Cell.id(lat: la, lng: lo, level: level)) }
+                    lo += dLng
+                }
+                la += dLat
+            }
+            // A thin park can fall between samples: its middle counts.
+            let cLat = (minLat + maxLat) / 2, cLng = (minLng + maxLng) / 2
+            if cells.isEmpty { cells.insert(S2Cell.id(lat: cLat, lng: cLng, level: level)) }
+            return Park(id: id, name: name, lat: round7(cLat), lng: round7(cLng),
+                        area: area, level: level, cells: Array(cells))
+        }
+
+        private static func inside(_ y: Double, _ x: Double, _ pts: [(Double, Double)]) -> Bool {
+            var c = false
+            var j = pts.count - 1
+            for i in 0..<pts.count {
+                let (yi, xi) = pts[i], (yj, xj) = pts[j]
+                if (yi > y) != (yj > y), x < (xj - xi) * (y - yi) / (yj - yi) + xi { c.toggle() }
+                j = i
+            }
+            return c
+        }
+
+        private static func round7(_ x: Double) -> Double { (x * 1e7).rounded() / 1e7 }
+    }
 
     struct Fort {
         let id: String        // "OSMn123" / "OSMw456", like the desktop
@@ -320,6 +383,8 @@ extension OSMImport {
     /// Pass 1 + pass 2 over one file.
     struct Extractor {
         private(set) var forts: [Fort] = []
+        /// Real park outlines rasterised onto S2 cells (parks.py reads them for nests).
+        private(set) var parks: [OSMImport.Park] = []
         /// Features that carried one of KEYS -- what osmium's KeyFilter passes.
         private(set) var scanned = 0
 
@@ -328,6 +393,7 @@ extension OSMImport {
             let gym: Bool
             let name: String
             let refs: [Int64]
+            var park = false
         }
         private var ways: [PendingWay] = []
         private var needed = Set<Int64>()
@@ -395,6 +461,12 @@ extension OSMImport {
                     n += 1
                 }
                 guard n > 0 else { continue }
+                if way.park {
+                    let pts = way.refs.compactMap { located[$0] }.map { (Double($0.0) / 1e7, Double($0.1) / 1e7) }
+                    if let park = OSMImport.Park.make(id: Int64(way.oid.dropFirst()) ?? 0, name: way.name, outline: pts) {
+                        parks.append(park)
+                    }
+                }
                 forts.append(Fort(id: "OSM" + way.oid, lat: Self.round7(lat / Double(n)),
                                   lng: Self.round7(lng / Double(n)),
                                   gym: way.gym, name: way.name))
@@ -649,7 +721,12 @@ extension OSMImport {
             var acc: Int64 = 0
             while refs.more { acc &+= refs.sint(); list.append(acc) }
             guard !list.isEmpty else { return }
-            ways.append(PendingWay(oid: oid, gym: gym, name: name, refs: list))
+            var pw = PendingWay(oid: oid, gym: gym, name: name, refs: list)
+            // leisure=park & co. on a closed way: an outline nests can use.
+            pw.park = list.count >= 4 && list.first == list.last && pairs.contains { k, v in
+                info.role(k) == 3 && OSMImport.parkValues.contains(info.string(v))
+            }
+            ways.append(pw)
         }
 
         // MARK: pass 2
@@ -793,7 +870,7 @@ enum S2Cell {
 // MARK: - pack file (tools/build_world_db.py)
 
 enum PackWriter {
-    static func write(_ forts: [OSMImport.Fort], to out: URL,
+    static func write(_ forts: [OSMImport.Fort], parks: [OSMImport.Park] = [], to out: URL,
                       name: String, region: String) throws {
         let fm = FileManager.default
         let tmp = out.appendingPathExtension("tmp")
@@ -850,6 +927,38 @@ enum PackWriter {
         sqlite3_finalize(stmt)
         try exec("CREATE INDEX forts_cell ON forts(cell);")
 
+        // Park outlines in parks.py's schema (tools/fetch_parks.py), so nests on this
+        // phone's server follow real parks. Smallest park first: it keeps a shared cell.
+        if !parks.isEmpty {
+            try exec("""
+                CREATE TABLE parks (id INTEGER PRIMARY KEY, name TEXT, lat REAL, lng REAL,
+                                    area_m2 INTEGER, level INTEGER);
+                CREATE TABLE park_cells (cell INTEGER PRIMARY KEY, park INTEGER, rank INTEGER)
+                    WITHOUT ROWID;
+                """)
+            var ps: OpaquePointer?, cs: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "INSERT OR IGNORE INTO parks VALUES (?,?,?,?,?,?)", -1, &ps, nil) == SQLITE_OK,
+                  sqlite3_prepare_v2(db, "INSERT OR IGNORE INTO park_cells VALUES (?,?,?)", -1, &cs, nil) == SQLITE_OK
+            else { throw OSMImport.Failure("Writing the pack failed.") }
+            for (rank, p) in parks.sorted(by: { $0.area < $1.area }).enumerated() {
+                sqlite3_bind_int64(ps, 1, p.id)
+                sqlite3_bind_text(ps, 2, p.name, -1, transient)
+                sqlite3_bind_double(ps, 3, p.lat)
+                sqlite3_bind_double(ps, 4, p.lng)
+                sqlite3_bind_int64(ps, 5, Int64(p.area))
+                sqlite3_bind_int(ps, 6, Int32(p.level))
+                _ = sqlite3_step(ps); sqlite3_reset(ps)
+                for c in p.cells {
+                    sqlite3_bind_int64(cs, 1, c)
+                    sqlite3_bind_int64(cs, 2, p.id)
+                    sqlite3_bind_int(cs, 3, Int32(rank))
+                    _ = sqlite3_step(cs); sqlite3_reset(cs)
+                }
+            }
+            sqlite3_finalize(ps); sqlite3_finalize(cs)
+            try exec("CREATE INDEX parks_lat ON parks(lat);")
+        }
+
         let built: String = {
             let f = DateFormatter()
             f.locale = Locale(identifier: "en_US_POSIX")
@@ -860,7 +969,11 @@ enum PackWriter {
             ("name", name), ("region", region), ("fort_count", String(forts.count)),
             ("biome_count", "0"), ("biome_level", "12"), ("terrain_points", "[]"),
             ("built", built), ("source", "osm.pbf, converted on device"),
-        ]
+            ("park_count", String(parks.count)),
+        ] + (forts.isEmpty || parks.isEmpty ? [] : [("bbox", {
+            let la = forts.map(\.lat), lo = forts.map(\.lng)
+            return "[[\(la.min()!), \(lo.min()!), \(la.max()!), \(lo.max()!)]]"
+        }())])
         guard sqlite3_prepare_v2(db, "INSERT INTO meta VALUES (?,?)", -1, &stmt, nil) == SQLITE_OK
         else { throw OSMImport.Failure("Writing the pack failed.") }
         for (k, v) in meta {

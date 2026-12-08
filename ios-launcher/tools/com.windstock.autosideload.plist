@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.windstock.autosideload</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>/Users/mobra/Desktop/Pokemon go private server/ios-launcher/tools/auto_sideload.sh</string></array>
+  <key>WatchPaths</key>
+  <array><string>/Users/mobra/Library/Developer/Xcode/DerivedData/WindstockLauncher-fbhepjzzackjkscrcsvcahyklzfs/Build/Products/Debug-iphoneos</string></array>
+  <key>ThrottleInterval</key><integer>10</integer>
+</dict>
+</plist>

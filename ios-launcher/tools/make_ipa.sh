@@ -17,8 +17,7 @@ mkdir -p "$(dirname "$OUT")"
 
 # A build number testers can quote back to you ("20260921.1830").
 BUILD="${BUILD:-$(date +%Y%m%d.%H%M)}"
-# A separate app (tools/make_raids_ipa.sh): its own bundle id and home-screen name,
-# so it installs next to the normal launcher instead of replacing it.
+# Override to install a separate app next to the normal launcher.
 BUNDLE_ID="${BUNDLE_ID:-com.windstock.launcher}"
 DISPLAY_NAME="${DISPLAY_NAME:-}"
 echo "==> build $BUILD"

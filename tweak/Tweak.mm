@@ -57,27 +57,41 @@ static const uint32_t kPrologue[5] = { 0x6dbb23e9, 0xa9bd57f6, 0xa9be4ff4, 0xa9b
 // ----------------------------------------------------------------- log file
 // NSLog is hard to reach under LiveContainer, so everything goes to windstock_log.txt in
 // BOTH the game's Documents and the tweak's own folder -- readable from the Files app.
+// 2026-11-14: every line used to open, seek, write and close two files and NSLog, all on
+// the caller's thread -- mostly the game's main thread. Now the line is stamped here and
+// written on one serial background queue through handles that stay open.
 static void wlog(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
-    static NSDateFormatter *df; static dispatch_once_t once;
-    dispatch_once(&once, ^{ df = [NSDateFormatter new]; df.dateFormat = @"HH:mm:ss"; });
-    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [df stringFromDate:[NSDate date]], msg];
-    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    Dl_info info; NSString *tweakDir = nil;
-    if (dladdr((void *)&wlog, &info) && info.dli_fname)
-        tweakDir = [@(info.dli_fname) stringByDeletingLastPathComponent];
-    @synchronized ([NSFileManager class]) {
-        for (NSString *dir in @[docs ?: @"", tweakDir ?: @""]) {
-            if (!dir.length) continue;
-            NSString *path = [dir stringByAppendingPathComponent:@"windstock_log.txt"];
-            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-            if (!fh) { [line writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil]; }
-            else { [fh seekToEndOfFile]; [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]]; [fh closeFile]; }
+    static NSDateFormatter *df; static dispatch_queue_t q; static NSMutableArray *paths;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        df = [NSDateFormatter new]; df.dateFormat = @"HH:mm:ss";
+        q = dispatch_queue_create("windstock.log", DISPATCH_QUEUE_SERIAL);
+        paths = [NSMutableArray array];
+        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        Dl_info info; NSString *tweakDir = nil;
+        if (dladdr((void *)&wlog, &info) && info.dli_fname)
+            tweakDir = [@(info.dli_fname) stringByDeletingLastPathComponent];
+        for (NSString *dir in @[docs ?: @"", tweakDir ?: @""])
+            if (dir.length) [paths addObject:[dir stringByAppendingPathComponent:@"windstock_log.txt"]];
+    });
+    NSString *stamp;
+    @synchronized (df) { stamp = [df stringFromDate:[NSDate date]]; }
+    NSData *line = [[NSString stringWithFormat:@"%@ %@\n", stamp, msg] dataUsingEncoding:NSUTF8StringEncoding];
+    dispatch_async(q, ^{
+        static int fds[2] = { -1, -1 };
+        static bool opened = false;
+        if (!opened) {
+            opened = true;   // O_APPEND: the crash reporter and stderr write into the same files
+            for (NSUInteger i = 0; i < paths.count && i < 2; i++)
+                fds[i] = open([paths[i] fileSystemRepresentation], O_WRONLY | O_CREAT | O_APPEND, 0644);
         }
-    }
-    NSLog(@"%@", msg);
+        for (int i = 0; i < 2; i++)
+            if (fds[i] >= 0) write(fds[i], line.bytes, line.length);
+        NSLog(@"%@", msg);
+    });
 }
 #define WLOG(...) wlog(__VA_ARGS__)
 
@@ -288,7 +302,7 @@ static bool g_halloween = false;           // v146: the running event's theme is
 // settings "halloween"): night all day -- the game's own night map and our night music --
 // orange fog, and a tint on the map's night light. All zero = no look.
 // v160: sky = the fog climbs past the horizon and fades out sh degrees up -- see sky_fog_band.
-#define WS_TWEAK_BUILD 207                  // = WS_TWEAK_VERSION, for code above its definition
+#define WS_TWEAK_BUILD 222                  // = WS_TWEAK_VERSION, for code above its definition
 struct HwLook { int night, fog, tint; float fr, fg, fb, fs, fe, tr, tg, tb, ta; int sky; float sh; };
 static char g_sky_state[24] = "-";         // v160: what became of the sky fog, for the server's log
 static HwLook g_look = {};
@@ -564,9 +578,20 @@ static void refresh(void) {
 static void (*o_play)(void *, void *, void *);
 static bool g_game_live = false;         // the game has started playing music = safe to look things up
 static void rs_music_changed(NSString *name, bool map);   // Research.inc.mm: toast timing
+static void rs_sfx_modern(const char *name);               // Research.inc.mm: soundpack-or-bundle SFX
 static void hk_play(void *self, void *music, void *m) {
     static bool first = true;
-    if (first) { first = false; g_game_live = true; WLOG(@"PlayMusic redirect is live"); }
+    if (first) {
+        first = false;
+        g_game_live = true;
+        WLOG(@"PlayMusic redirect is live");
+        // Custom boot/splash sound: the stock "150-0_splash" clip the real game plays over
+        // BootSequenceGui (see soundpack_catalogue.json's "Splash" entry) -- rs_sfx_modern
+        // checks the user's soundpack first, then sounds/windstock_sfx_150-0_splash.* in the
+        // app bundle. No such file ships yet (none in this repo to reuse without faking audio),
+        // so this fires silently (WLOG only) until a real clip is added at either source.
+        rs_sfx_modern("150-0_splash");
+    }
     if (looks_like_ptr(self)) g_service = self;
     bool map = is_map_music(music);
     void *clip = looks_like_ptr(music) ? *(void **)((uint8_t *)music + OFF_MUSIC_CLIP) : NULL;
@@ -1096,6 +1121,15 @@ static UIView *mt_unity_view(void) {
         UIView *v = ((UIView *(*)(id, SEL))objc_msgSend)(d, @selector(unityView));
         if (v) return v;
     }
+    // 2026-11-14: the walk below ran from many ticks a second; keep what it found while that
+    // view is still on screen, and walk again at most twice a second when there is none.
+    static __weak UIView *cached = nil;
+    static CFTimeInterval last_walk = 0;
+    UIView *c = cached;
+    if (c && c.window) return c;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - last_walk < 0.5) return nil;
+    last_walk = now;
     // (UIApplication.windows is deprecated on the iOS 15 SDK, but this app is one plain
     // UIKit window and the scene walk buys us nothing -- keep it, quietly.)
 #pragma clang diagnostic push
@@ -1104,7 +1138,7 @@ static UIView *mt_unity_view(void) {
         NSMutableArray *stack = [NSMutableArray arrayWithObject:win];
         while (stack.count) {
             UIView *v = stack.lastObject; [stack removeLastObject];
-            if ([NSStringFromClass([v class]) containsString:@"Unity"]) return v;
+            if ([NSStringFromClass([v class]) containsString:@"Unity"]) { cached = v; return v; }
             [stack addObjectsFromArray:v.subviews];
         }
     }
@@ -1781,6 +1815,8 @@ static void *ls_row_clicked(void);
 static void *ls_launcher_button(void), *ls_keep_ball_button(void);
 static void ls_return_to_launcher(void);
 static void kb_toggle(void);
+static void fc_toggle(void);
+static void *ls_free_cam_button(void);
 
 static void hk_click_about(void *self, void *m) {
     // v123: the "Back to Launcher" row is a copy of About, so it lands here too
@@ -1788,6 +1824,7 @@ static void hk_click_about(void *self, void *m) {
     void *row = ls_row_clicked();
     if (row && row == ls_launcher_button()) { ls_return_to_launcher(); return; }
     if (row && row == ls_keep_ball_button()) { kb_toggle(); return; }
+    if (row && row == ls_free_cam_button()) { fc_toggle(); return; }
     if (!g_sp_on) { o_click_about(self, m); return; }
     // log what we can actually see, so a wrong folder name is obvious
     NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -1864,16 +1901,20 @@ static void *g_ls_button = NULL;      // the copy's Button GameObject (what gets
 static void *g_ls_text = NULL;        // the copy's Text component
 static void *g_kb_button = NULL;      // v166: same for the Keep Ball row
 static void *g_kb_text = NULL;
+static bool g_fc_row_on = false;      // v215: Free Camera row wanted
+static void *g_fc_button = NULL, *g_fc_text = NULL;
+static bool fc_enabled(void);
 static int g_ls_relabel = 0;          // ticks left to keep the labels (Auto_Translate re-applies)
 static void *g_ls_set_text = NULL;
 static void *g_ls_type_ctrl = NULL, *g_ls_type_text = NULL, *g_ls_type_es = NULL;
 static bool kb_enabled(void);
 static void *ls_launcher_button(void) { return g_ls_button; }
 static void *ls_keep_ball_button(void) { return g_kb_button; }
+static void *ls_free_cam_button(void) { return g_fc_button; }
 
 // the row Button the EventSystem just selected (a Button selects itself on pointer-down)
 static void *ls_row_clicked(void) {
-    if (!g_ls_button && !g_kb_button) return NULL;
+    if (!g_ls_button && !g_kb_button && !g_fc_button) return NULL;
     if (!g_ls_type_es) g_ls_type_es = mt_type("UnityEngine.EventSystems.EventSystem, UnityEngine.UI");
     void *es = looks_like_ptr(g_ls_type_es) ? ((qc_static1)g_qc[QC_FINDOBJ])(NULL, g_ls_type_es, NULL) : NULL;
     void *sel = looks_like_ptr(es) ? *(void **)((uint8_t *)es + OFF_EVENTSYSTEM_SELECTED) : NULL;
@@ -1895,6 +1936,7 @@ static void ls_text(void *text, const char *label) {
 static void ls_set_label(void) {
     if (g_ls_text) ls_text(g_ls_text, "Back to Launcher");
     if (g_kb_text) ls_text(g_kb_text, kb_enabled() ? "Keep Ball: ON" : "Keep Ball: OFF");
+    if (g_fc_text) ls_text(g_fc_text, fc_enabled() ? "Free Camera: ON" : "Free Camera: OFF");
 }
 
 // A copy of the About row, made the last row of the list. Returns its Button GameObject
@@ -1928,14 +1970,14 @@ static void ls_tick(void) {
         // Text.set_text). Rows are rebuilt for every Settings screen instead.
         g_ls_ctrl = NULL;
         g_ls_relabel = 0;
-        g_ls_button = g_ls_text = g_kb_button = g_kb_text = NULL;
+        g_ls_button = g_ls_text = g_kb_button = g_kb_text = g_fc_button = g_fc_text = NULL;
         return;
     }
     if (ctrl == g_ls_ctrl) {                                 // already has the rows
         if (g_ls_relabel > 0) { g_ls_relabel--; ls_set_label(); }
         return;
     }
-    g_ls_button = g_ls_text = g_kb_button = g_kb_text = NULL;
+    g_ls_button = g_ls_text = g_kb_button = g_kb_text = g_fc_button = g_fc_text = NULL;
     g_ls_ctrl = ctrl;
     void *ctrl_tr = ((qc_inst0)g_qc[QC_COMP_TR])(ctrl, NULL);
     void *list_path = ((qc_static1)g_qc[QC_STR])(NULL, (void *)"Content/ScrollPanel/Viewport/Content", NULL);
@@ -1951,6 +1993,10 @@ static void ls_tick(void) {
     if (g_kb_row_on) {
         g_kb_button = ls_add_row(list_tr, about_go, &g_kb_text);
         WLOG(@"keep ball: row added to Settings (button %p, text %p)", g_kb_button, g_kb_text);
+    }
+    if (g_fc_row_on) {
+        g_fc_button = ls_add_row(list_tr, about_go, &g_fc_text);
+        WLOG(@"free cam: row added to Settings (button %p, text %p)", g_fc_button, g_fc_text);
     }
     if (g_ls_on) {
         g_ls_button = ls_add_row(list_tr, about_go, &g_ls_text);
@@ -5723,20 +5769,34 @@ static bool rich_is_text(void *obj) {
 // ("pokemon_name_0152"). Swap those keys for the real names (152..251).
 static const char *const kGen2Names[100] = { "Chikorita", "Bayleef", "Meganium", "Cyndaquil", "Quilava", "Typhlosion", "Totodile", "Croconaw", "Feraligatr", "Sentret", "Furret", "Hoothoot", "Noctowl", "Ledyba", "Ledian", "Spinarak", "Ariados", "Crobat", "Chinchou", "Lanturn", "Pichu", "Cleffa", "Igglybuff", "Togepi", "Togetic", "Natu", "Xatu", "Mareep", "Flaaffy", "Ampharos", "Bellossom", "Marill", "Azumarill", "Sudowoodo", "Politoed", "Hoppip", "Skiploom", "Jumpluff", "Aipom", "Sunkern", "Sunflora", "Yanma", "Wooper", "Quagsire", "Espeon", "Umbreon", "Murkrow", "Slowking", "Misdreavus", "Unown", "Wobbuffet", "Girafarig", "Pineco", "Forretress", "Dunsparce", "Gligar", "Steelix", "Snubbull", "Granbull", "Qwilfish", "Scizor", "Shuckle", "Heracross", "Sneasel", "Teddiursa", "Ursaring", "Slugma", "Magcargo", "Swinub", "Piloswine", "Corsola", "Remoraid", "Octillery", "Delibird", "Mantine", "Skarmory", "Houndour", "Houndoom", "Kingdra", "Phanpy", "Donphan", "Porygon2", "Stantler", "Smeargle", "Tyrogue", "Hitmontop", "Smoochum", "Elekid", "Magby", "Miltank", "Blissey", "Raikou", "Entei", "Suicune", "Larvitar", "Pupitar", "Tyranitar", "Lugia", "Ho-Oh", "Celebi" };
 static void *gen2_name_for(void *value) {
-    if (!looks_like_ptr(value)) return NULL;
+    if (!looks_like_ptr(value) || !g_qc[QC_STR]) return NULL;
     int32_t len = *(int32_t *)((uint8_t *)value + 0x10);
-    if (len != 17) return NULL;                                  // "pokemon_name_0152"
+    if (len < 17 || len > 120) return NULL;                      // contains "pokemon_name_0152" (any case)
     const uint16_t *c = (const uint16_t *)((uint8_t *)value + 0x14);
     static const char pre[] = "pokemon_name_0";
-    for (int i = 0; i < 14; i++) if (c[i] != (uint16_t)pre[i]) return NULL;
-    int a = c[14] - '0', b2 = c[15] - '0', d = c[16] - '0';
-    if (a < 0 || a > 9 || b2 < 0 || b2 > 9 || d < 0 || d > 9) return NULL;
-    int id = 0 * 1000 + a * 100 + b2 * 10 + d;
-    if (c[14] == '0' && false) return NULL;
-    // the key is "pokemon_name_" + 4 digits; the leading 0 is in the prefix, so id = 3 digits here
-    if (id < 152 || id > 251 || !g_qc[QC_STR]) return NULL;
-    void *r = ((qc_static1)g_qc[QC_STR])(NULL, (void *)kGen2Names[id - 152], NULL);
-    return looks_like_ptr(r) ? r : NULL;
+    for (int at = 0; at + 17 <= len; at++) {
+        int j = 0;
+        for (; j < 14; j++) {
+            uint16_t ch = c[at + j];
+            if (ch >= 'A' && ch <= 'Z') ch += 32;
+            if (ch != (uint16_t)pre[j]) break;
+        }
+        if (j < 14) continue;
+        int a = c[at + 14] - '0', b2 = c[at + 15] - '0', d = c[at + 16] - '0';
+        if (a < 0 || a > 9 || b2 < 0 || b2 > 9 || d < 0 || d > 9) continue;
+        int id = a * 100 + b2 * 10 + d;
+        if (id < 152 || id > 251) continue;
+        bool upper = c[at] >= 'A' && c[at] <= 'Z';               // the game upper-cases some labels ("... CANDY")
+        char out[200]; int o = 0;
+        for (int i = 0; i < at && o < 100; i++) out[o++] = (char)c[i];
+        for (const char *p = kGen2Names[id - 152]; *p && o < 160; p++)
+            out[o++] = upper && *p >= 'a' && *p <= 'z' ? (char)(*p - 32) : *p;
+        for (int i = at + 17; i < len && o < 199; i++) out[o++] = (char)c[i];
+        out[o] = 0;
+        void *r = ((qc_static1)g_qc[QC_STR])(NULL, (void *)out, NULL);
+        return looks_like_ptr(r) ? r : NULL;
+    }
+    return NULL;
 }
 static void hk_rich_set_text(void *self, void *value, void *m) {
     if (looks_like_ptr(self)) { void *g2 = gen2_name_for(value); if (g2) value = g2; }
@@ -5874,14 +5934,15 @@ static bool install_plain_login(uintptr_t base, const char *version, uintptr_t d
     return age || google;
 }
 
-#define WS_TWEAK_VERSION 210
+#define WS_TWEAK_VERSION 222
+#include "FreeCam.inc.mm"   // v215: Settings > Free Camera
 #include "Research.inc.mm"
 
 __attribute__((constructor))
 static void init(void) {
     WLOG(@"---- windstock tweak v%d loaded (no-JIT, images=%u) ----", WS_TWEAK_VERSION, _dyld_image_count());
     install_crash_reporter();
-    if (ws_mod(@"fps60", true)) install_60fps();
+    if (ws_mod(@"fps60", false)) install_60fps();   // opt-in since 2026-11-14
     install_in_app_links();
     const struct mach_header_64 *mh = guest_header();
     if (!mh) { WLOG(@"guest image not found -- nothing redirected"); return; }
@@ -5955,8 +6016,11 @@ static void init(void) {
                  strcmp(t->version, "0.35") == 0 && install_keep_ball(base, dstart, dsize);
     bool sp_ok = ws_mod(@"sound_packs", true) && strcmp(t->version, "0.35") == 0 &&
                  install_sound_packs(base, dstart, dsize);
+    // v215: Free Camera's Settings row uses the same row hook (rest is armed after the rain lookups)
+    // v221: switched on from the launcher's Dev menu only (mods.free_camera, default off) -- no Settings row
+    bool fc_pre = ws_mod(@"free_camera", false) && qc_ok && g_mt_ready && strcmp(t->version, "0.35") == 0;
 #else
-    bool sp_ok = false;
+    bool sp_ok = false, fc_pre = false;
 #endif
     // v110: the Shiny Incense (bag item 402) actually burns -- see install_shiny_incense
     bool si_ok = ws_mod(@"shiny", true) && strcmp(t->version, "0.35") == 0 && qc_ok && g_mt_ready &&
@@ -5972,13 +6036,7 @@ static void init(void) {
 #else
     bool shiny_ok = false;
 #endif
-#if RAIDS
-    // needs quick catch (type lookup) and mass transfer (bag lookup for the team swap)
-    bool raid_ok = ws_mod(@"raids", true) && qc_ok && g_mt_ready &&
-                   install_raids(base, dstart, dsize);
-#else
-    bool raid_ok = false;
-#endif
+    bool raid_ok = false;   // raids removed (2026-11-07)
 #if RESEARCH
     // needs quick catch (component/GameObject lookups) and mass transfer (type lookup, FindObjectsOfType)
     bool rs_ok = ws_mod(@"research", true) && qc_ok && g_mt_ready &&
@@ -6025,7 +6083,17 @@ static void init(void) {
                 ws_timer(0.1, YES, ^(NSTimer *timer) { rs_tick(); }); });   // v105: 0.1 s, follows Nearby
         if (raid_ok)   // gym screen check + lobby poll, between frames on the main thread
             ws_timer(0.5, YES, ^(NSTimer *timer) { raid_tick(); });
-        if (ls_ok || kb_ok)   // Settings' Back to Launcher / Keep Ball rows: added whenever a Settings screen appears
+#if WEATHER
+        // v215: Free Camera -- Settings row + map button; needs the rain's Unity lookups and the row hook
+        bool fc_ok = fc_pre && install_free_cam();
+        if (fc_ok) {
+            ws_timer(0.25, YES, ^(NSTimer *timer) { fc_tick(); });
+            ws_timer(1.0 / 60.0, YES, ^(NSTimer *timer) { fc_frame(); });
+        }
+#else
+        bool fc_ok = false;
+#endif
+        if (ls_ok || kb_ok || fc_ok)   // Settings' Back to Launcher / Keep Ball / Free Camera rows: added whenever a Settings screen appears
             ws_timer(0.25, YES, ^(NSTimer *timer) { ls_tick(); });
         if (kb_ok)   // follow the ball in use; put it back when the next encounter starts
             ws_timer(0.1, YES, ^(NSTimer *timer) { kb_tick(); });

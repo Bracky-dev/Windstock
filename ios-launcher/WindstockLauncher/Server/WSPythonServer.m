@@ -41,6 +41,8 @@ NSNotificationName const WSPythonServerStateDidChangeNotification =
     return self;
 }
 
+- (BOOL)isInterpreterReady { return _interpreterReady; }
+
 - (void)appWoke:(NSNotification *)note {
     dispatch_async(_queue, ^{
         if (!self->_interpreterReady) return;
@@ -112,8 +114,10 @@ NSNotificationName const WSPythonServerStateDidChangeNotification =
         WSLog(@"server", @"python-stdlib missing from the bundle -- run tools/stage_python.sh");
         return NO;
     }
-    if (![fm fileExistsAtPath:[serverDir stringByAppendingPathComponent:@"server.py"]]) {
-        WSLog(@"server", @"PythonServer/server.py missing -- run tools/stage_server.sh");
+    // The core (full edition, nothing downloaded yet) has ws_boot + the tunnel but no
+    // server.py; starting the game server from it fails in ws_boot with a clear message.
+    if (![fm fileExistsAtPath:[serverDir stringByAppendingPathComponent:@"ws_boot.py"]]) {
+        WSLog(@"server", @"%@/ws_boot.py missing -- run tools/stage_server.sh", serverDir);
         return NO;
     }
 

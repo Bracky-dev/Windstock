@@ -2,11 +2,13 @@ import SwiftUI
 
 struct ServerView: View {
     @EnvironmentObject private var model: LauncherModel
-    @StateObject private var settings = GameSettingsStore()
+    @ObservedObject private var settings = GameSettingsStore.shared
 
     var body: some View {
-        NavigationStack {
+        WSNavStack {
             List {
+                if WSPaths.isFullEdition { GameVersionSection() }
+
                 Section {
                     HStack {
                         Text("Status")
@@ -14,7 +16,11 @@ struct ServerView: View {
                         StatusPill(text: statusText, color: statusColor)
                     }
                     if let error = model.serverError {
-                        Text(error).font(.footnote).foregroundStyle(Theme.bad)
+                        Text(error).font(.footnote).foregroundColor(Theme.bad)
+                    }
+                    if model.serverNeedsPack {
+                        Text("This version's server isn't downloaded yet. Tap its download arrow above.")
+                            .font(.footnote).foregroundColor(.secondary)
                     }
                     if model.prefs.serverMode == .embedded {
                         HStack {
@@ -22,103 +28,112 @@ struct ServerView: View {
                                 model.serverState == .running ? model.stopServer()
                                                               : model.startServer()
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(model.serverState == .running ? Theme.bad : Theme.accent)
+                            .wsBorderedProminent()
+                            .wsTint(model.serverState == .running ? Theme.bad : Theme.accent)
+                            .disabled(model.serverNeedsPack)
                             Spacer()
                         }
                     }
                 }
 
-                Section("Where the server runs") {
+                Section(header: Text("Where the server runs")) {
                     Picker("Mode", selection: $model.prefs.serverMode) {
                         Text("On this phone").tag(LauncherPrefs.ServerMode.embedded)
                         Text("On PC, Localhost").tag(LauncherPrefs.ServerMode.remote)
                         Text("Windstock").tag(LauncherPrefs.ServerMode.online)
                     }
                     .pickerStyle(.segmented)
+                    .wsOnChange(of: model.prefs.serverMode) { _ in model.enforce071ServerMode(switchGame: false) }
 
                     switch model.prefs.serverMode {
                     case .embedded:
-                        LabeledContent("Port") {
-                            TextField("8443", value: $model.prefs.serverPort,
-                                      format: .number.grouping(.never))
+                        WSLabeledContent("Port") {
+                            WSNumberField("8443", value: Binding(get: { Double(model.prefs.serverPort) },
+                                          set: { model.prefs.serverPort = UInt16(clamping: Int($0)) }),
+                                          integer: true, grouping: false)
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.trailing)
                         }
                         Toggle("Start with the launcher", isOn: $model.prefs.startServerOnLaunch)
                         Text("The game dials port 443, which an app cannot connect. "
                              + "Loopback connections to 443 are rewritten to this port.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundColor(.secondary)
                     case .remote:
-                        LabeledContent("Host") {
+                        WSLabeledContent("Host") {
                             TextField("192.168.y.z", text: $model.prefs.remoteHost)
-                                .textInputAutocapitalization(.never)
+                                .autocapitalization(.none)
                                 .autocorrectionDisabled()
                                 .multilineTextAlignment(.trailing)
                         }
-                        LabeledContent("Port") {
-                            TextField("443", value: $model.prefs.remotePort,
-                                      format: .number.grouping(.never))
+                        WSLabeledContent("Port") {
+                            WSNumberField("443", value: Binding(get: { Double(model.prefs.remotePort) },
+                                          set: { model.prefs.remotePort = UInt16(clamping: Int($0)) }),
+                                          integer: true, grouping: false)
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.trailing)
                         }
-                        LabeledContent("Plain HTTP port") {
-                            TextField("80", value: $model.prefs.remotePlainPort,
-                                      format: .number.grouping(.never))
+                        WSLabeledContent("Plain HTTP port") {
+                            WSNumberField("80", value: Binding(get: { Double(model.prefs.remotePlainPort) },
+                                                               set: { model.prefs.remotePlainPort = UInt16(clamping: Int($0)) }),
+                                          integer: true, grouping: false)
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.trailing)
                         }
-                        Text("The same in-app redirect as the embedded server, "
+                        Text(("The same in-app redirect as the embedded server, "
                              + "pointed at your Mac — no DNS profile and no VPN "
                              + "needed. A LAN address works on the same Wi-Fi; "
                              + "a Tailscale address works anywhere. LEAVE the "
                              + "ports alone unless you changed PORT when you "
-                             + "started the server, have fun!")
-                            .font(.footnote).foregroundStyle(.secondary)
+                             + "started the server, have fun!") as String)
+                            .font(.footnote).foregroundColor(.secondary)
                     case .online:
                         OnlineServerSection()
                     case .off:
                         Text("The launcher leaves the game's networking alone, so a "
                              + "DNS redirect or VPN you set up yourself applies.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundColor(.secondary)
                     }
+                }
+
+                if model.activeGame == "035" && model.prefs.serverMode == .embedded {
+                    Gen2Section()
                 }
 
                 Section {
                     NavigationLink {
                         GameSettingsView(store: settings)
                     } label: {
-                        Label("Server settings", systemImage: "slider.horizontal.3")
+                        WSLabel("Server settings", systemImage: "slider.horizontal.3")
                     }
                 } header: {
                     Text("Game rules")
                 } footer: {
-                    Text("Spawns, catching, PokeStops, gyms, eggs, raids and the "
+                    Text("Spawns, catching, PokeStops, gyms, eggs and the "
                          + "rest — edited here in the app rather than the web page.")
                 }
 
                 if model.prefs.serverMode == .embedded {
-                    Section("Hostname redirect") {
-                        LabeledContent("Lookups redirected",
+                    Section(header: Text("Hostname redirect")) {
+                        WSLabeledContent("Lookups redirected",
                                        value: "\(WSNetRedirect.redirectedLookups)")
-                        LabeledContent("Connections repointed",
+                        WSLabeledContent("Connections repointed",
                                        value: "\(WSNetRedirect.redirectedConnections)")
                         ForEach(model.prefs.redirectHostnames, id: \.self) { host in
-                            Text(host).font(.footnote.monospaced())
-                                .foregroundStyle(.secondary)
+                            Text(host).font(.system(.footnote, design: .monospaced))
+                                .foregroundColor(.secondary)
                         }
                     }
                 }
 
-                Section("Live output") {
+                Section(header: Text("Live output")) {
                     LogList(lines: model.logLines.filter { $0.contains("[server]") },
                             empty: "Nothing yet. Start the server to see its log here.")
                 }
             }
-            .navigationTitle("Server")
+            .wsTitle("Server")
             // The server rewrites this file when it starts (it back-fills keys
             // added since), so re-read rather than trusting what we loaded.
-            .onAppear { settings.reload() }
+            .onAppear { model.enforce071ServerMode(); settings.reload() }
         }
     }
 
@@ -166,12 +181,12 @@ struct LogList: View {
 
     var body: some View {
         if lines.isEmpty {
-            Text(empty).font(.footnote).foregroundStyle(.secondary)
+            Text(empty).font(.footnote).foregroundColor(.secondary)
         } else {
             ForEach(Array(lines.suffix(200).enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .font(.system(size: 11, design: .monospaced))
-                    .textSelection(.enabled)
+                    .wsTextSelectable()
             }
         }
     }
@@ -192,7 +207,7 @@ private struct OnlineServerSection: View {
             Spacer()
             if let result {
                 Text(result.text).font(.footnote)
-                    .foregroundStyle(result.ok ? Theme.accent : Theme.bad)
+                    .foregroundColor(result.ok ? Theme.accent : Theme.bad)
                     .multilineTextAlignment(.trailing)
             }
         }
@@ -201,7 +216,7 @@ private struct OnlineServerSection: View {
              + "you registered at windstock.org. Everything the game sends — "
              + "your password included — travels encrypted, and only to the "
              + "Windstock server, whose certificate is built into the launcher.")
-            .font(.footnote).foregroundStyle(.secondary)
+            .font(.footnote).foregroundColor(.secondary)
     }
 
     /// Asks the launcher's own tunnel (tunnel.py, on loopback) to make one
@@ -246,5 +261,25 @@ private struct OnlineServerSection: View {
                 result = outcome
             }
         }.resume()
+    }
+}
+
+/// Server tab: Generation 2 on this phone's 0.35 server. Off by default
+/// (settings.json spawns.gen2_enabled); the server picks a change up within seconds.
+private struct Gen2Section: View {
+    @State private var on = (GameSettingsStore.readValue("spawns", "gen2_enabled") as? Bool) ?? false
+
+    var body: some View {
+        Section {
+            Toggle("Generation 2", isOn: Binding(get: { on }, set: { v in
+                on = v
+                GameSettingsStore.writeValue(v, "spawns", "gen2_enabled", createIfMissing: true)
+                WSLog("settings", "Gen 2 \(v ? "on" : "off")")
+            }))
+        } footer: {
+            Text("Johto Pokémon (#152–251) in the wild, the Pokédex and eggs. "
+                 + "Experimental — off by default. Applies to Pokémon that spawn afterwards.")
+        }
+        .onAppear { on = (GameSettingsStore.readValue("spawns", "gen2_enabled") as? Bool) ?? false }
     }
 }
