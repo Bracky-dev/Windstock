@@ -213,3 +213,12 @@ details p { margin-top: 10px; }
 .shots .track { animation-duration: 150s; align-items: flex-start; }
 .shots:hover .track { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .shots { overflow-x: auto; } }
+
+/* closing section, old-site layout */
+.closing { text-align: center; padding: 96px 24px; }
+.closing .kicker { margin-top: 18px; color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; }
+.closing h2 { margin: 18px 0 0; font-size: clamp(2.8rem, 6.5vw, 6.7rem); letter-spacing: -.04em; line-height: .95; }
+.closing .name-cycle { min-height: 1.1em; padding-bottom: .1em; }
+.closing .copy { max-width: 480px; margin: 28px auto 30px; font-size: 16px; opacity: .72; }
+.closing .row { justify-content: center; }
+.closing .note { margin-top: 30px; font: italic 17px var(--serif); }
