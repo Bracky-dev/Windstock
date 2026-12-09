@@ -1,8 +1,8 @@
 """
-Bracky -- the game server's own window.
+Windstock -- the game server's own window.
 
 Replaces the old black console: same look as PoGO-Manager (clam theme, labelled
-sections, status dots, dark activity pane), branded Bracky. The server itself
+sections, status dots, dark activity pane), branded Windstock. The server itself
 is unchanged -- run.main() runs on a background thread and everything it prints
 goes to the log file AND this window.
 
@@ -37,8 +37,8 @@ GOLD = "#ffd24a"
 
 # ---- easter egg --------------------------------------------------------------
 # Type the magic word anywhere in the window (no text box needed) and the
-# header rides out a Bracky Storm for a few seconds.
-EGG_WORD = "BRACKY"
+# header rides out a Windstock Storm for a few seconds.
+EGG_WORD = "WINDSTOCK"
 EGG_ART = r"""
         .-.                   _____________________________
        (   ).                 |                             |
@@ -58,7 +58,7 @@ TALE_WORD = "CLAUDE"
 TALE = [
     "",
     "   ✦ ─────────────────────────────────────────────── ✦",
-    "        THE TALE OF BRACKY",
+    "        THE TALE OF WINDSTOCK",
     "   ✦ ─────────────────────────────────────────────── ✦",
     "",
     "   May 2026. A dream: the 2016 game, alive again, on our own server.",
@@ -584,6 +584,19 @@ class ServerWindow:
         self.log.tag_configure("time", foreground="#6f8399")
         self.log.tag_configure("egg", foreground=GOLD, font=("Consolas", 9, "bold"))
         self.log.tag_configure("tale", foreground="#f2c7a5", font=("Consolas", 10))
+        self.log.tag_configure("cmd", foreground="#8fd3ff")
+
+        # command line
+        cl = ttk.Frame(lf); cl.pack(fill="x", padx=4, pady=(0, 4))
+        ttk.Label(cl, text=">", font=("Consolas", 11, "bold")).pack(side="left")
+        self.cmd_var = tk.StringVar()
+        self.cmd_ent = ttk.Entry(cl, textvariable=self.cmd_var, font=("Consolas", 10))
+        self.cmd_ent.pack(side="left", fill="x", expand=True, padx=4)
+        self.cmd_ent.bind("<Return>", self._run_cmd)
+        self.cmd_ent.bind("<Up>", lambda e: self._cmd_hist_step(-1))
+        self.cmd_ent.bind("<Down>", lambda e: self._cmd_hist_step(1))
+        ttk.Button(cl, text="Run", command=self._run_cmd).pack(side="left")
+        self._cmd_hist, self._cmd_pos = [], 0
 
         self.status = ttk.Label(self.root, text="", anchor="w", relief="sunken")
         self.status.pack(fill="x", side="bottom")
@@ -698,6 +711,8 @@ class ServerWindow:
     def _egg_key(self, event):
         """Watch every keystroke for the magic word (case-insensitive)."""
         ch = event.char
+        if event.widget is getattr(self, "cmd_ent", None):
+            return                              # typing a command, not the secret word
         if not ch or not ch.isalpha():
             return
         self._egg_buf = (self._egg_buf + ch.upper())[-max(len(EGG_WORD), len(TALE_WORD)):]
@@ -753,8 +768,98 @@ class ServerWindow:
         c = colours[n % len(colours)]
         self.title_lbl.configure(fg=c)
         self.state_lbl.configure(
-            text="⚡ BRACKY STORM" if n % 2 == 0 else "● BRACKY STORM", fg=c)
+            text="⚡ WINDSTOCK STORM" if n % 2 == 0 else "● WINDSTOCK STORM", fg=c)
         self.root.after(200, self._flash, n + 1)
+
+    # ---- commands ----
+    COMMANDS = [
+        ("help", "list the commands"),
+        ("status", "game server, login bridge, DNS and World Manager state"),
+        ("ip", "the address to set as the phone's DNS (and copy it)"),
+        ("uptime", "how long the server has been running"),
+        ("players", "trainers seen since the server started"),
+        ("accounts", "every trainer account saved on this server"),
+        ("raw on|off", "switch between the friendly and the raw log"),
+        ("clear", "empty the activity pane"),
+        ("manager", "open the World Manager"),
+        ("data", "open the data folder"),
+        ("log", "open the log file"),
+        ("stop", "stop the server"),
+    ]
+
+    def _say(self, text):
+        self._banner(text, "cmd")
+        self.log.see("end")
+
+    def _cmd_hist_step(self, d):
+        if not self._cmd_hist:
+            return "break"
+        self._cmd_pos = max(0, min(len(self._cmd_hist), self._cmd_pos + d))
+        self.cmd_var.set(self._cmd_hist[self._cmd_pos]
+                         if self._cmd_pos < len(self._cmd_hist) else "")
+        self.cmd_ent.icursor("end")
+        return "break"
+
+    def _run_cmd(self, event=None):
+        line = self.cmd_var.get().strip()
+        self.cmd_var.set("")
+        if not line:
+            return
+        if not self._cmd_hist or self._cmd_hist[-1] != line:
+            self._cmd_hist.append(line)
+        self._cmd_pos = len(self._cmd_hist)
+        self._say("> " + line)
+        cmd, *args = line.split()
+        cmd = cmd.lower().lstrip("/")
+        try:
+            if cmd in ("help", "?", "commands"):
+                for name, what in self.COMMANDS:
+                    self._say(f"   {name:<12} {what}")
+            elif cmd == "status":
+                st = dict(self.ready)
+                st["game"] = st["game"] and self.server_alive
+                st["admin"] = tcp_up(self.aport)
+                names = {"game": "Game server", "bridge": "Login bridge",
+                         "dns": "DNS redirect", "admin": "World Manager"}
+                for k, n in names.items():
+                    self._say(f"   {n:<14} {'up' if st.get(k) else 'down'}")
+            elif cmd == "ip":
+                self.copy_ip()
+                self._say(f"   Phone DNS: {self.ip}  (copied)")
+                if self.others:
+                    self._say("   Also reachable at: " + ", ".join(self.others))
+            elif cmd == "uptime":
+                up = int(time.time() - self.started)
+                h, m = divmod(up // 60, 60)
+                self._say(f"   Up {h}h {m:02d}m {up % 60:02d}s")
+            elif cmd in ("players", "online", "who"):
+                seen = sorted(self.human.seen)
+                self._say(f"   {len(seen)} trainer(s) seen this session"
+                          + (": " + ", ".join(seen) if seen else ""))
+            elif cmd == "accounts":
+                import world
+                names = sorted(world.account_names())
+                self._say(f"   {len(names)} account(s)"
+                          + (": " + ", ".join(names) if names else ""))
+            elif cmd == "raw":
+                on = (not self.raw.get()) if not args else args[0].lower() in ("on", "1", "yes")
+                self.raw.set(on)
+                self._refilter()
+                self._say(f"   Raw log {'on' if on else 'off'}")
+            elif cmd in ("clear", "cls"):
+                self._clear()
+            elif cmd in ("manager", "wm"):
+                self.open_manager()
+            elif cmd == "data":
+                open_path(data_dir())
+            elif cmd == "log":
+                open_path(os.path.join(data_dir(), "server-log.txt"))
+            elif cmd in ("stop", "quit", "exit"):
+                self.stop()
+            else:
+                self._say(f"   Unknown command '{cmd}'. Type help for the list.")
+        except Exception as e:
+            self._say(f"   {cmd} failed: {type(e).__name__}: {e}")
 
     # ---- actions ----
     def copy_ip(self):
