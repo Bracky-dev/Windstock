@@ -17,6 +17,7 @@ Build a standalone .exe (no Python needed on the target):
          --add-data "certs;certs" --collect-all s2sphere run.py
 """
 import os
+import re
 import socket
 import sys
 import threading
@@ -153,8 +154,51 @@ def _setup_logging(ui_stream=None):
                         pass
 
     # sys.__stdout__ is None in the windowed exe; _Tee skips missing streams.
-    sys.stdout = _Tee(sys.__stdout__, logf, ui_stream)
-    sys.stderr = _Tee(sys.__stderr__, logf, ui_stream)
+    out = _Screen(sys.__stdout__) if sys.__stdout__ else None
+    err = _Screen(sys.__stderr__) if sys.__stderr__ else None
+    ui = _Screen(ui_stream) if ui_stream else None
+    sys.stdout = _Tee(out, logf, ui)
+    sys.stderr = _Tee(err, logf, ui)
+
+
+# Online door / website lines: still written to server-log.txt, never shown on
+# the screen (console or server window).
+HIDDEN_PREFIXES = ("[online]", "[tunnel]", "[site]", "!! online port",
+                   "!! website logins")
+_REQ_LINE = re.compile(r"^\d\d:\d\d:\d\d\s+\[([^\]]+)\]\s+[A-Z_0-9]+(?:, [A-Z_0-9]+)*\s*$")
+SEEN = set()                 # trainers that made a request this session
+READY = set()                # parts that said they are listening
+_READY_MARKS = {"game": "PoGO private server listening", "bridge": "[bridge] http://"}
+STARTED = time.time()
+
+
+class _Screen:
+    """Line-buffers what goes to a screen and drops the hidden lines."""
+
+    def __init__(self, stream):
+        self.stream, self.buf = stream, ""
+
+    def write(self, t):
+        self.buf += t
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            m = _REQ_LINE.match(line)
+            if m:
+                SEEN.add(m.group(1))
+            for k, mark in _READY_MARKS.items():
+                if mark in line:
+                    READY.add(k)
+            if "[bridge] restarting" in line:
+                READY.discard("bridge")
+            if not line.lstrip().startswith(HIDDEN_PREFIXES):
+                self.stream.write(line + "\n")
+        return len(t)
+
+    def flush(self):
+        try:
+            self.stream.flush()
+        except Exception:
+            pass
 
 
 def main(ui_stream=None):
@@ -168,9 +212,6 @@ def main(ui_stream=None):
     # the phone is on -- so make it impossible to miss.
     others = [ip for ip in _local_ips()
               if _usable(ip) and ip != redirect_ip]
-    if others:
-        print(f"  (this PC is also reachable at: {', '.join(others)} -- if the"
-              f" phone can't connect, run this with the right one as an argument)")
     # hand config to the imported modules via env (read at their import time)
     os.environ["REDIRECT_IP"] = redirect_ip
     os.environ.setdefault("PORT", "443")
@@ -204,19 +245,15 @@ def main(ui_stream=None):
     except Exception as e:
         admin_url = f"(failed to start: {e})"
 
-    print()
     print(BANNER)
-    print("=" * 60)
-    print("  a Pokemon GO 0.35 (August 2016) server, made from scratch")
+    print("  Pokemon GO 0.35 server")
     print("-" * 60)
-    print(f"  World Manager (this PC):          {admin_url}")
-    print(f"  Point the phone's Wi-Fi DNS at:   {redirect_ip}")
-    print(f"  Game server : https://{redirect_ip}:{os.environ['PORT']}")
-    if int(os.environ["DNS_PORT"]):
-        print(f"  DNS redirect: udp {redirect_ip}:{os.environ['DNS_PORT']}")
-    print("  (Ctrl-C to stop)")
-    print("=" * 60)
-    print("  Windstock server -- everything below is live server activity")
+    print(f"  Phone Wi-Fi DNS : {redirect_ip}"
+          + (f"   (also: {', '.join(others)})" if others else ""))
+    print(f"  World Manager   : {admin_url}")
+    if _commands_on(ui_stream):
+        print("  Type help for commands, stop or Ctrl-C to quit")
+    print("-" * 60)
     print()
 
     # DNS in a supervised background thread (auto-restarts if it ever dies)
@@ -236,7 +273,7 @@ def main(ui_stream=None):
     # DNS_PORT=0 turns the redirect off -- a public VPS serving only Windstock
     # Online has no use for it, and an open :53 on the internet invites abuse.
     if int(os.environ["DNS_PORT"]):
-        threading.Thread(target=dns_loop, daemon=True).start()
+        threading.Thread(target=dns_loop, name="dns", daemon=True).start()
 
     # Plain-HTTP door for the 0.35 client's PTC login, supervised the same way.
     # 0.35 dropped the permissive cert-validation callback 0.29 had, so its
@@ -281,9 +318,9 @@ def main(ui_stream=None):
         import siteaccounts
         import world
         if siteaccounts.start_reporter(world.SAVES_DIR):
-            print("  Logins: checked by the Windstock website; stats go to its leaderboard"
+            print("[site] logins checked by the Windstock website; stats go to its leaderboard"
                   if siteaccounts.logins() else
-                  "  Leaderboard: every trainer's stats go to the Windstock website")
+                  "[site] every trainer's stats go to the Windstock website leaderboard")
     except Exception as e:
         print(f"!! website logins unavailable: {e}")
 
@@ -326,11 +363,127 @@ def main(ui_stream=None):
     except (ImportError, ValueError):
         pass
 
+    if _commands_on(ui_stream):
+        threading.Thread(target=_command_loop, args=(redirect_ip, others, admin_port),
+                         daemon=True).start()
+
     # HTTPS server on the main thread (blocks until Ctrl-C)
     try:
         server.main()
     except KeyboardInterrupt:
         print("\nshutting down.")
+
+
+# ---- terminal commands ---------------------------------------------------------
+COMMANDS = [
+    ("help", "list the commands"),
+    ("status", "game server, login bridge, DNS and World Manager state"),
+    ("ip", "the address to set as the phone's DNS"),
+    ("uptime", "how long the server has been running"),
+    ("players", "trainers seen since the server started"),
+    ("accounts", "every trainer account saved on this server"),
+    ("clear", "clear the terminal"),
+    ("manager", "open the World Manager"),
+    ("data", "open the data folder"),
+    ("log", "open the log file"),
+    ("stop", "save and stop the server"),
+]
+
+
+def _commands_on(ui_stream):
+    """Only in a real terminal: not the server window, not systemd on the VPS."""
+    try:
+        return ui_stream is None and sys.stdin is not None and sys.stdin.isatty()
+    except Exception:
+        return False
+
+
+def _port_up(port):
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.4):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def _open(target):
+    import subprocess
+    if target.startswith("http"):
+        import webbrowser
+        webbrowser.open(target)
+    elif sys.platform.startswith("win"):
+        os.startfile(target)                    # noqa: S606
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", target])
+
+
+def run_command(line, ip, others, admin_port):
+    """One command -> the lines to show."""
+    cmd, *args = line.split()
+    cmd = cmd.lower().lstrip("/")
+    import datadir
+    if cmd in ("help", "?", "commands"):
+        return [f"  {n:<10} {w}" for n, w in COMMANDS]
+    if cmd == "status":
+        dns = int(os.environ.get("DNS_PORT", "0") or 0)
+        bridge = int(os.environ.get("SSO_BRIDGE_PORT", "80") or 0)
+        rows = [("Game server", "game" in READY),
+                ("Login bridge", "bridge" in READY if bridge else None),
+                ("DNS redirect", any(t.is_alive() for t in threading.enumerate()
+                                     if t.name == "dns") if dns else None),
+                ("World Manager", _port_up(admin_port))]
+        return [f"  {n:<14} {'off' if ok is None else 'up' if ok else 'down'}"
+                for n, ok in rows]
+    if cmd == "ip":
+        return [f"  Phone DNS: {ip}"] + ([f"  Also reachable at: {', '.join(others)}"]
+                                         if others else [])
+    if cmd == "uptime":
+        up = int(time.time() - STARTED)
+        h, m = divmod(up // 60, 60)
+        return [f"  Up {h}h {m:02d}m {up % 60:02d}s"]
+    if cmd in ("players", "online", "who"):
+        seen = sorted(SEEN)
+        return [f"  {len(seen)} trainer(s) seen this session"
+                + (": " + ", ".join(seen) if seen else "")]
+    if cmd == "accounts":
+        import world
+        names = sorted(world.account_names())
+        return [f"  {len(names)} account(s)" + (": " + ", ".join(names) if names else "")]
+    if cmd in ("clear", "cls"):
+        return ["\033[2J\033[H"]
+    if cmd in ("manager", "wm"):
+        _open(f"http://127.0.0.1:{admin_port}")
+        return ["  Opening the World Manager"]
+    if cmd == "data":
+        _open(datadir.ensure())
+        return ["  Opening the data folder"]
+    if cmd == "log":
+        _open(os.path.join(datadir.ensure(), "server-log.txt"))
+        return ["  Opening the log file"]
+    if cmd in ("stop", "quit", "exit"):
+        import _thread
+        _thread.interrupt_main()                # same path as Ctrl-C: saves flush
+        return ["  Stopping..."]
+    return [f"  Unknown command '{cmd}'. Type help for the list."]
+
+
+def _command_loop(ip, others, admin_port):
+    screen = sys.__stdout__
+    while True:
+        try:
+            line = sys.stdin.readline()
+        except Exception:
+            return
+        if not line:                            # stdin closed
+            return
+        if not line.strip():
+            continue
+        try:
+            out = run_command(line.strip(), ip, others, admin_port)
+        except Exception as e:
+            out = [f"  {line.split()[0]} failed: {type(e).__name__}: {e}"]
+        screen.write("\n".join(out) + "\n")
+        screen.flush()
 
 
 if __name__ == "__main__":
