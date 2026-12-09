@@ -815,6 +815,10 @@ class ServerWindow:
             if cmd in ("help", "?", "commands"):
                 for name, what in self.COMMANDS:
                     self._say(f"   {name:<12} {what}")
+                self._say("")
+                self._say("   Trainers (\"me\" = whoever played last):")
+                for name, what in run.TRAINER_COMMANDS:
+                    self._say(f"   {name:<30} {what}")
             elif cmd == "status":
                 st = dict(self.ready)
                 st["game"] = st["game"] and self.server_alive
@@ -856,8 +860,9 @@ class ServerWindow:
                 open_path(os.path.join(data_dir(), "server-log.txt"))
             elif cmd in ("stop", "quit", "exit"):
                 self.stop()
-            else:
-                self._say(f"   Unknown command '{cmd}'. Type help for the list.")
+            else:                               # trainer commands etc. live in run.py
+                for ln in run.run_command(line, self.ip, self.others, self.aport):
+                    self._say(" " + ln)
         except Exception as e:
             self._say(f"   {cmd} failed: {type(e).__name__}: {e}")
 

@@ -388,6 +388,23 @@ COMMANDS = [
     ("log", "open the log file"),
     ("stop", "save and stop the server"),
 ]
+# Trainer commands. <trainer> may be "me" = whoever played last.
+TRAINER_COMMANDS = [
+    ("trainer <trainer>", "level, XP, stardust, coins, Pokemon, km walked"),
+    ("give <trainer> <item> [n]", "give items (see: items)"),
+    ("items", "the item names give understands"),
+    ("xp <trainer> <n>", "add XP"),
+    ("level <trainer> <n>", "set the level"),
+    ("stardust <trainer> <n>", "add stardust"),
+    ("coins <trainer> <n>", "add PokeCoins (negative takes them)"),
+    ("candy <trainer> <pokemon> [n]", "add candy for that Pokemon's family"),
+    ("egg <trainer> <2|5|10> [n]", "put eggs in the egg bag"),
+    ("walk <trainer> <km>", "count km as walked (hatches eggs)"),
+    ("password <trainer> <new>", "reset a password"),
+    ("events", "the event running now and what's coming"),
+    ("save", "write every save to disk now"),
+    ("tail [n]", "the last n lines of the full log (default 20)"),
+]
 
 
 def _commands_on(ui_stream):
@@ -423,7 +440,11 @@ def run_command(line, ip, others, admin_port):
     cmd = cmd.lower().lstrip("/")
     import datadir
     if cmd in ("help", "?", "commands"):
-        return [f"  {n:<10} {w}" for n, w in COMMANDS]
+        return ([f"  {n:<10} {w}" for n, w in COMMANDS] + ["", "  Trainers (\"me\" = whoever played last):"]
+                + [f"  {n:<30} {w}" for n, w in TRAINER_COMMANDS])
+    out = _trainer_command(cmd, args, admin_port)
+    if out is not None:
+        return out
     if cmd == "status":
         dns = int(os.environ.get("DNS_PORT", "0") or 0)
         bridge = int(os.environ.get("SSO_BRIDGE_PORT", "80") or 0)
@@ -465,6 +486,159 @@ def run_command(line, ip, others, admin_port):
         _thread.interrupt_main()                # same path as Ctrl-C: saves flush
         return ["  Stopping..."]
     return [f"  Unknown command '{cmd}'. Type help for the list."]
+
+
+def _admin_post(admin_port, path, body):
+    """The World Manager's own API, so every check it makes still applies."""
+    import json
+    import urllib.request
+    req = urllib.request.Request(f"http://127.0.0.1:{admin_port}{path}",
+                                 data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        d = json.loads(r.read() or b"{}")
+    return [("  " if d.get("ok", True) else "  !! ") + str(d.get("message", d))]
+
+
+def _who(name):
+    return "" if name.lower() in ("me", "-") else name
+
+
+def _num(v, cast=int):
+    try:
+        return cast(v)
+    except (TypeError, ValueError):
+        raise _Usage
+
+
+class _Usage(Exception):
+    pass
+
+
+def _find_item(words):
+    import admin
+    want = "".join(words).lower().replace("\u00e9", "e").replace("-", "")
+    want = want[:-1] if want.endswith("s") and len(want) > 4 else want
+    for iid, name in admin.GIVEABLE:
+        key = name.lower().replace(" ", "")
+        if want in (key, str(iid)) or (len(want) >= 4 and key.startswith(want)):
+            return iid, name
+    return None, None
+
+
+def _find_mon(word):
+    import admin
+    if word.isdigit():
+        return int(word)
+    w = word.lower().replace("\u00e9", "e")
+    for i, n in enumerate(admin.DEX):
+        if n and n.lower() == w:
+            return i
+    for i, n in enumerate(admin.DEX):
+        if n and len(w) >= 3 and n.lower().startswith(w):
+            return i
+    return 0
+
+
+def _trainer_command(cmd, args, admin_port):
+    """Lines for a trainer command, or None if cmd isn't one."""
+    usage = {n.split()[0]: n for n, _ in TRAINER_COMMANDS}
+    if cmd not in usage:
+        return None
+    try:
+        if cmd == "items":
+            import admin
+            return ["  " + ", ".join(n for _, n in admin.GIVEABLE)]
+        if cmd == "events":
+            import events
+            sm = events.summary()
+            cur = sm.get("current")
+            out = [f"  Now: {cur['name']}" + (f" ({', '.join(cur['bonuses'])})"
+                                              if cur.get("bonuses") else "")
+                   if cur else "  Now: no event"]
+            for u in sm.get("upcoming", [])[:6]:
+                when = u.get("from") or u.get("start") or ("weekly" if u.get("weekly") else "")
+                out.append(f"  Next: {u['name']}" + (f" -- {when}" if when else "")
+                           + (f" ({', '.join(u['bonuses'])})" if u.get("bonuses") else ""))
+            return out
+        if cmd == "save":
+            import world
+            world.flush_saves()
+            return ["  Saved"]
+        if cmd == "tail":
+            import datadir
+            n = max(1, min(500, _num(args[0]) if args else 20))
+            with open(os.path.join(datadir.ensure(), "server-log.txt"),
+                      encoding="utf-8", errors="replace") as f:
+                return ["  " + ln.rstrip("\n") for ln in f.readlines()[-n:]]
+        if not args:
+            raise _Usage
+        who = _who(args[0])
+        rest = args[1:]
+        if cmd == "trainer":
+            import world
+            import contextlib
+            ctx = world.acting_as(who) if who else contextlib.nullcontext()
+            with ctx:
+                p = world.current()
+                return [f"  {p.username}: level {p.LEVEL}, {p.XP} XP, {p.STARDUST} stardust,"
+                        f" {p.COINS} coins",
+                        f"  {len(p.CAUGHT)} Pokemon, {len(world.eggs())} eggs,"
+                        f" {world.bag_count()} items, {world.km_walked():.1f} km walked"]
+        if cmd == "password":
+            if len(rest) != 1:
+                raise _Usage
+            return _admin_post(admin_port, "/api/setpw", {"player": who, "password": rest[0]})
+        if cmd == "coins":
+            import world
+            import contextlib
+            if len(rest) != 1:
+                raise _Usage
+            ctx = world.acting_as(who) if who else contextlib.nullcontext()
+            with ctx:
+                total = world.add_coins(_num(rest[0]))
+                return [f"  {world.current().username} has {total} coins now"]
+        body = {"player": who}
+        if cmd == "give":
+            if not rest:
+                raise _Usage
+            count = 1
+            if len(rest) > 1 and rest[-1].isdigit():
+                count = int(rest.pop())
+            iid, _ = _find_item(rest)
+            if not iid:
+                return [f"  !! Unknown item '{' '.join(rest)}'. Type items for the list."]
+            body.update(kind="item", item_id=iid, count=count)
+        elif cmd in ("xp", "stardust"):
+            if len(rest) != 1:
+                raise _Usage
+            body.update(kind=cmd, count=_num(rest[0]))
+        elif cmd == "level":
+            if len(rest) != 1:
+                raise _Usage
+            body.update(kind="level", level=_num(rest[0]))
+        elif cmd == "candy":
+            if not rest:
+                raise _Usage
+            pid = _find_mon(rest[0])
+            if not pid:
+                return [f"  !! Unknown Pokemon '{rest[0]}'"]
+            body.update(kind="candy", pokemon_id=pid,
+                        count=_num(rest[1]) if len(rest) > 1 else 1)
+        elif cmd == "egg":
+            if not rest:
+                raise _Usage
+            body.update(kind="egg", km=_num(rest[0], float),
+                        count=_num(rest[1]) if len(rest) > 1 else 1)
+        elif cmd == "walk":
+            if len(rest) != 1:
+                raise _Usage
+            body.update(kind="walk", km=_num(rest[0], float))
+        return _admin_post(admin_port, "/api/give", body)
+    except _Usage:
+        return [f"  Usage: {usage[cmd]}"]
+    except KeyError as e:
+        return [f"  !! No trainer called {e.args[0]!r}. Type accounts for the list."]
 
 
 def _command_loop(ip, others, admin_port):
