@@ -459,7 +459,7 @@ class ServerWindow:
         self.server_alive = True
         self._images = []                      # keep PhotoImages alive
 
-        root.title("Bracky \u2014 Pok\u00e9mon GO Server")
+        root.title("Windstock \u2014 Pok\u00e9mon GO 0.35 Server")
         root.geometry("860x680")
         root.minsize(720, 540)
         self._set_icon()
@@ -509,10 +509,10 @@ class ServerWindow:
         # No logo mark: the name is the brand, set as plain text.
         titles = tk.Frame(head, bg="white")
         titles.pack(side="left", padx=(14, 8), pady=6)
-        self.title_lbl = tk.Label(titles, text="BRACKY", bg="white", fg=BLUE,
+        self.title_lbl = tk.Label(titles, text="WINDSTOCK", bg="white", fg=BLUE,
                                   font=("Segoe UI", 18, "bold"))
         self.title_lbl.pack(anchor="w")
-        tk.Label(titles, text="Pok\u00e9mon GO 0.29 / 0.35 private server",
+        tk.Label(titles, text="Pok\u00e9mon GO 0.35 private server",
                  bg="white", fg="#556", font=("Segoe UI", 10)).pack(anchor="w")
         self.state_lbl = tk.Label(head, text="\u25CF Starting\u2026", bg="white",
                                   fg="#c98a00", font=("Segoe UI", 13, "bold"))

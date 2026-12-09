@@ -33,11 +33,11 @@ sys.path.insert(0, BASE)
 # Plain ASCII on purpose: the Windows console is cp1252, so block-drawing
 # characters raise UnicodeEncodeError the moment they're printed.
 BANNER = r"""
-  ____   ____      _      ____  _  __ __   __
- | __ ) |  _ \    / \    / ___|| |/ / \ \ / /
- |  _ \ | |_) |  / _ \  | |    | ' /   \ V /
- | |_) )|  _ <  / ___ \ | |___ | . \    | |
- |____/ |_| \_\/_/   \_\ \____||_|\_\   |_|
+ __        _____ _   _ ____  ____ _____ ___   ____ _  __
+ \ \      / /_ _| \ | |  _ \/ ___|_   _/ _ \ / ___| |/ /
+  \ \ /\ / / | ||  \| | | | \___ \ | || | | | |   | ' /
+   \ V  V /  | || |\  | |_| |___) || || |_| | |___| . \
+    \_/\_/  |___|_| \_|____/|____/ |_| \___/ \____|_|\_\
 """
 
 
@@ -207,7 +207,7 @@ def main(ui_stream=None):
     print()
     print(BANNER)
     print("=" * 60)
-    print("  a Pokemon GO 0.29 (July 2016) server, made from scratch")
+    print("  a Pokemon GO 0.35 (August 2016) server, made from scratch")
     print("-" * 60)
     print(f"  World Manager (this PC):          {admin_url}")
     print(f"  Point the phone's Wi-Fi DNS at:   {redirect_ip}")
@@ -216,7 +216,7 @@ def main(ui_stream=None):
         print(f"  DNS redirect: udp {redirect_ip}:{os.environ['DNS_PORT']}")
     print("  (Ctrl-C to stop)")
     print("=" * 60)
-    print("  bracky's PoGO server -- everything below is live server activity")
+    print("  Windstock server -- everything below is live server activity")
     print()
 
     # DNS in a supervised background thread (auto-restarts if it ever dies)
