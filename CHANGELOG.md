@@ -1,8 +1,8 @@
 # Windstock server changelog
 
-Versions are MAJOR.MINOR.PATCH, kept in `VERSION`; each release is tagged `server-v<version>`.
+Versions go 1.00, 1.01, 1.02 … (one step per server code change), kept in `VERSION`; each release is tagged `server-v<version>`.
 
-## 1.0.0 — 2026-12-11
+## 1.00 — 2026-12-11
 
 First versioned release: the 0.35 public server as running on windstock.org.
 

@@ -1,6 +1,6 @@
 """Server version: read from the VERSION file next to this module.
 
-Bump VERSION (MAJOR.MINOR.PATCH) and add a CHANGELOG.md entry for every server
+Bump VERSION by 0.01 (1.00 -> 1.01) and add a CHANGELOG.md entry for every server
 release; the git tag is server-v<VERSION>.
 """
 import os
