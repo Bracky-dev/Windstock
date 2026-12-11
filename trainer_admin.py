@@ -622,6 +622,11 @@ def handle(method, path, query, body, headers, local):
                 return _reply(200, {"ok": True, "had": anticheat.clear(login)})
             if path == "/windstock/admin/reward":
                 return _reply(200, reward(login, d))
+            if path == "/windstock/admin/research_grant":
+                import research
+                if _player(login) is None:
+                    return _reply(200, {"ok": False, "error": "No save for that trainer yet.", "nosave": True})
+                return _reply(200, research.grant_story(login, str(d.get("story") or "")))
             if path == "/windstock/admin/take":
                 return _reply(200, take(login, d.get("uid")))
             if path == "/windstock/admin/radar":

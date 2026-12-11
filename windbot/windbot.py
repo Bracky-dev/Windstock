@@ -55,6 +55,7 @@ import re
 import sys
 import time
 import urllib.parse
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Union
 
 import aiohttp
@@ -384,6 +385,12 @@ class Windbot(discord.Client):
         self.cards, self.announce, self.event = [], None, None
         self.bounties, self.bounty_channel = {}, None
         self.stickies = {}
+        #   xmas      12 Days of Christmas: {"channel": id, "posts": {day: message id},
+        #             "claimed": {day: [discord ids]}}
+        self.xmas = {"channel": None, "posts": {}, "claimed": {}, "closed": [],
+                     "intro": False, "countdown": None, "counted": False}
+        self.xmas_shown = None            # the countdown text the card has now
+        self.xmas_lock = asyncio.Lock()
         #   memory    what the mods taught WindBot: [{"t": text, "by": name, "at": unix}]
         #   activity  recent things mods may ask about: [{"at": unix, "t": text}]
         self.logbook = []
@@ -421,6 +428,15 @@ class Windbot(discord.Client):
                              for c, s in (d.get("stickies") or {}).items()}
             if isinstance(d.get("activity"), list):
                 self.logbook = [a for a in d["activity"] if isinstance(a, dict) and a.get("t")]
+            if isinstance(d.get("xmas"), dict):
+                x = d["xmas"]
+                self.xmas = {"channel": int(x["channel"]) if x.get("channel") else None,
+                             "posts": {str(k): int(v) for k, v in (x.get("posts") or {}).items()},
+                             "claimed": {str(k): [str(u) for u in v] for k, v in (x.get("claimed") or {}).items()},
+                             "closed": [str(k) for k in x.get("closed") or []],
+                             "intro": x.get("intro") if isinstance(x.get("intro"), int) else bool(x.get("intro")),
+                             "intro_v": int(x.get("intro_v") or 0), "countdown": int(x["countdown"]) if x.get("countdown") else None,
+                             "counted": bool(x.get("counted"))}
             if isinstance(d.get("memory"), list):
                 self.memory = [n for n in d["memory"] if isinstance(n, dict) and n.get("t")]
             return
@@ -440,7 +456,7 @@ class Windbot(discord.Client):
                            "event": self.event, "event_known": self.event_known,
                            "bounties": self.bounties, "bounty_channel": self.bounty_channel,
                            "stickies": {str(c): s for c, s in self.stickies.items()},
-                           "memory": self.memory, "activity": self.logbook}, fh)
+                           "memory": self.memory, "activity": self.logbook, "xmas": self.xmas}, fh)
             os.replace(STATE_FILE + ".tmp", STATE_FILE)
         except OSError as e:
             _log(f"could not save state: {e}")
@@ -449,7 +465,7 @@ class Windbot(discord.Client):
         self.http_session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=5))
         # Registered here so Refresh on a card from before a restart still works.
-        self.add_dynamic_items(RefreshButton, TradeButton, BountyButton, RoleButton, ModPingButton, ReportButton)
+        self.add_dynamic_items(RefreshButton, TradeButton, BountyButton, RoleButton, ModPingButton, ReportButton, XmasButton)
         self.add_view(OldStatusView())
         await self.tree.sync()
         self.poll.start()
@@ -621,6 +637,10 @@ class Windbot(discord.Client):
             await self.update_cards({"st"})
             self.status_shown, self.status_drawn = now, time.time()
         await self.announce_events()
+        try:
+            await xmas_tick()
+        except Exception as e:
+            _log(f"12 days tick failed: {e!r}")
 
     @tasks.loop(seconds=REFRESH_SECONDS)
     async def refresh(self):
@@ -2334,6 +2354,350 @@ class SayModal(discord.ui.Modal, title="Say as WindBot"):
 async def say(interaction: discord.Interaction,
               channel: Union[discord.TextChannel, discord.VoiceChannel, discord.Thread]):
     await interaction.response.send_modal(SayModal(channel))
+
+
+# ------------------------------------------------------- 12 Days of Christmas
+#
+# /christmas makes a read-only #12-days-of-christmas channel. From XMAS_START
+# (UTC) the bot posts one gift a day for 12 days; a Claim button pays it in
+# game through /windstock/admin/reward to the trainer signed in with that
+# Discord (Discord is the only way to make an account now). One claim per
+# Discord per day, on that day only; yesterday's button turns off at midnight UTC.
+
+XMAS_START = date(2026, 12, 14)          # day 1; day 12 is Christmas Day
+XMAS_RED = 0xC0392B
+XMAS_CHANNEL = "\N{CHRISTMAS TREE}12-days-of-christmas"
+# day: (title, coins, {item id: count}, the gift in words)
+XMAS_GIFTS = {
+    1: ("A Partridge in a Pear Tree", 100, {701: 10}, "100 PokéCoins + 10 Razz Berries"),
+    2: ("Two Turtle Doves", 0, {2: 20}, "20 Great Balls"),
+    3: ("Three French Hens", 0, {401: 3}, "3 Incense"),
+    4: ("Four Calling Birds", 0, {501: 4}, "4 Lure Modules"),
+    5: ("Five Gold Rings", 500, {}, "500 PokéCoins"),
+    6: ("Six Geese a-Laying", 0, {301: 6}, "6 Lucky Eggs"),
+    7: ("Seven Swans a-Swimming", 0, {201: 7, 103: 7}, "7 Revives + 7 Hyper Potions"),
+    8: ("Eight Maids a-Milking", 0, {104: 8}, "8 Max Potions"),
+    9: ("Nine Ladies Dancing", 0, {202: 9}, "9 Max Revives"),
+    10: ("Ten Lords a-Leaping", 0, {3: 10}, "10 Ultra Balls"),
+    11: ("Eleven Pipers Piping", 0, {402: 2}, "2 Shiny Incense"),
+    12: ("Twelve Drummers Drumming", 1200, {}, "1,200 PokéCoins + a Master Ball Special Research"),
+}
+XMAS_RESEARCH = {12: "xmas-drummers"}    # day: Special Research storyline it also hands out
+
+
+def xmas_today():
+    """Today's day number in UTC: below 1 before the start, above 12 after."""
+    return (datetime.now(timezone.utc).date() - XMAS_START).days + 1
+
+
+def xmas_ends(day):
+    """Unix time the claim for `day` closes (midnight UTC after it)."""
+    d = XMAS_START + timedelta(days=day)
+    return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp())
+
+
+XMAS_INTRO_V = 3                  # bump to redraw the intro already posted
+
+
+async def xmas_redraw_intro(ch):
+    """Bring the posted intro up to XMAS_INTRO_V. An intro from before its id
+    was kept (intro == True) is looked up in the channel's recent messages."""
+    x = bot.xmas
+    mid = x["intro"] if not isinstance(x["intro"], bool) else None
+    if mid is None:
+        try:
+            async for m in bot.get_channel(x["channel"]).history(limit=50, oldest_first=True):
+                if m.author.id == bot.user.id and m.embeds and m.embeds[0].title \
+                        and m.embeds[0].title.endswith("The 12 Days of Christmas"):
+                    mid = m.id
+                    break
+        except (discord.HTTPException, AttributeError) as e:
+            _log(f"12 days: could not look for the intro: {e!r}")
+    if mid is None:
+        x["intro_v"] = XMAS_INTRO_V      # nothing to redraw; don't look again
+        return bot.save()
+    try:
+        await ch.get_partial_message(mid).edit(embed=xmas_intro())
+    except discord.HTTPException as e:
+        _log(f"12 days: could not redraw the intro: {e!r}")
+        return
+    x["intro"], x["intro_v"] = mid, XMAS_INTRO_V
+    bot.save()
+    _log("12 days: intro redrawn")
+
+
+def xmas_intro():
+    lines = "\n".join(f"**Day {n}** · {g[3]}" for n, g in XMAS_GIFTS.items())
+    start = xmas_ends(0)
+    card = discord.Embed(title="\N{CHRISTMAS TREE} The 12 Days of Christmas", colour=XMAS_RED, description=(
+        f"From <t:{start}:D> to <t:{xmas_ends(11)}:D>, WindBot posts a gift here every day at <t:{start}:t>.\n"
+        "Press **Claim** on the day's gift and it goes straight to your Windstock bag.\n\n"
+        "You need a Windstock account made with **Continue with Discord** at windstock.org "
+        "(the only way to sign up now), and you need to have played once.\n"
+        "Each gift can be claimed on its own day only, so check in daily!\n\n" + lines))
+    return card
+
+
+def xmas_card(day, closed=False):
+    title, coins, items, words = XMAS_GIFTS[day]
+    n = len(bot.xmas["claimed"].get(str(day), []))
+    card = discord.Embed(title=f"\N{WRAPPED PRESENT} Day {day}: {title}",
+                         colour=GREY if closed else XMAS_RED,
+                         description=f"On the {day}{'st' if day == 1 else 'nd' if day == 2 else 'rd' if day == 3 else 'th'} "
+                                     f"day of Christmas, Windstock gave to me...\n# {words}")
+    card.add_field(name="Claimed by", value=f"{n} trainer{'s' if n != 1 else ''}")
+    card.add_field(name="Closed" if closed else "Closes", value=f"<t:{xmas_ends(day)}:R>")
+    card.set_footer(text="Gift goes to the Windstock account you signed up for with this Discord")
+    return card
+
+
+def xmas_view(day, closed=False):
+    view = discord.ui.View(timeout=None)
+    view.add_item(XmasButton(day, closed))
+    return view
+
+
+class XmasButton(discord.ui.DynamicItem[discord.ui.Button], template=r"x(?P<kind>[mt]):(?P<day>\d+)"):
+    """xm:<day> = the real gift; xt:<day> = a mods-only test card (/christmastest):
+    any day, any date, paid for real, kept apart from the real claims."""
+
+    def __init__(self, day, closed=False, test=False):
+        super().__init__(discord.ui.Button(
+            label="Closed" if closed else "Claim", emoji="\N{WRAPPED PRESENT}",
+            style=discord.ButtonStyle.secondary if closed else discord.ButtonStyle.success,
+            disabled=closed, custom_id=f"{'xt' if test else 'xm'}:{int(day)}"))
+        self.day, self.test = int(day), test
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["day"], test=match["kind"] == "t")
+
+    async def callback(self, interaction: discord.Interaction):
+        say = interaction.response.send_message
+        if self.test:
+            if not is_mod(interaction.user):
+                return await say("This is a test card for mods.", ephemeral=True)
+            if self.day not in XMAS_GIFTS:
+                return await say("No such day.", ephemeral=True)
+        elif self.day not in XMAS_GIFTS or self.day != xmas_today():
+            return await say("This gift can't be claimed any more. Look for today's gift!", ephemeral=True)
+        uid = str(interaction.user.id)
+        key = ("t" if self.test else "") + str(self.day)
+        async with bot.xmas_lock:
+            if uid in bot.xmas["claimed"].get(key, []):
+                return await say("You already claimed " + ("this test gift." if self.test else
+                                 "today's gift. Come back tomorrow!"), ephemeral=True)
+            who = await bot.trainer_of(interaction.user.id)
+            if not who:
+                return await say(
+                    "No Windstock account is signed up with this Discord. Make one at "
+                    f"{SITE_URL or 'https://windstock.org'}/account with **Continue with Discord**, "
+                    "play once, then press Claim again.", ephemeral=True)
+            title, coins, items, words = XMAS_GIFTS[self.day]
+            story = XMAS_RESEARCH.get(self.day)
+            if story:                     # first, so a failure here pays nothing
+                r = await bot.game_admin("/windstock/admin/research_grant",
+                                         {"login": who["login"], "story": story})
+                if r is None:
+                    return await say("Couldn't reach Windstock just now. Try again in a minute.", ephemeral=True)
+                if not r.get("ok"):
+                    if r.get("nosave"):
+                        return await say("Your account has no game save yet. Log in to the game once, "
+                                         "then press Claim again.", ephemeral=True)
+                    return await say(f"Not claimed: {r.get('error') or 'unknown reason'}", ephemeral=True)
+            d = await bot.game_admin("/windstock/admin/reward",
+                                     {"login": who["login"], "coins": coins,
+                                      "items": {str(k): v for k, v in items.items()},
+                                      "why": f"12 days of Christmas day {self.day}" + (" TEST" if self.test else "")})
+            if d is None:
+                return await say("Couldn't reach Windstock just now. Try again in a minute.", ephemeral=True)
+            if not d.get("ok"):
+                if d.get("nosave"):
+                    return await say("Your account has no game save yet. Log in to the game once, "
+                                     "then press Claim again.", ephemeral=True)
+                return await say(f"Not claimed: {d.get('error') or 'unknown reason'}", ephemeral=True)
+            bot.xmas["claimed"].setdefault(key, []).append(uid)
+            bot.save()
+        _log(f"12 days: day {self.day} claimed by {interaction.user} -> {who['login']}")
+        await say(f"\N{WRAPPED PRESENT} **{words}** sent to **{clean(who.get('name') or who['login'])}**! "
+                  "It's in your bag next time the game refreshes"
+                  + (" (the research is in Research → SPECIAL)" if XMAS_RESEARCH.get(self.day) else "")
+                  + ". Merry Christmas!", ephemeral=True)
+        if self.test:
+            return
+        try:
+            await interaction.message.edit(embed=xmas_card(self.day), view=xmas_view(self.day))
+        except (discord.HTTPException, AttributeError):
+            pass
+
+
+def xmas_find():
+    """A channel someone made by hand: any text channel whose name, letters and
+    digits only, contains "12daysofchristmas"."""
+    for g in bot.guilds:
+        for c in g.text_channels:
+            if "12daysofchristmas" in re.sub(r"[^a-z0-9]", "", c.name.lower()):
+                return c.id
+    return None
+
+
+def xmas_left():
+    """How long until day 1, in words ("4 days, 20 hours"), or None once started."""
+    left = xmas_ends(0) - int(time.time())
+    if left <= 0:
+        return None
+    d, h, m = left // 86400, left % 86400 // 3600, left % 3600 // 60
+    parts = [f"{d} day{'s' if d != 1 else ''}"] if d else []
+    if h or d:
+        parts.append(f"{h} hour{'s' if h != 1 else ''}")
+    if not d:
+        parts.append(f"{m} minute{'s' if m != 1 else ''}")
+    return ", ".join(parts)
+
+
+def xmas_countdown(left):
+    if left is None:
+        return discord.Embed(title="\N{CHRISTMAS TREE} The 12 Days of Christmas have started!", colour=GREEN,
+                             description="Day 1's gift is below. Press **Claim** to get it!")
+    card = discord.Embed(title="\N{CHRISTMAS TREE} The 12 Days of Christmas start in", colour=XMAS_RED,
+                         description=f"# {left}\n\N{ALARM CLOCK} <t:{xmas_ends(0)}:F> (<t:{xmas_ends(0)}:R>)\n\n"
+                                     "A new gift every day until Christmas. Sign up at windstock.org with "
+                                     "**Continue with Discord** and play once so you're ready to claim!")
+    card.set_footer(text="Countdown updates every few minutes")
+    return card
+
+
+async def xmas_count(ch):
+    """Keep the countdown card current; turn it into "started" on day 1."""
+    x = bot.xmas
+    if x.get("counted"):
+        return
+    left = xmas_left()
+    if left is not None and not x.get("countdown"):
+        sent = await ch.send(embed=xmas_countdown(left))
+        x["countdown"] = sent.id
+        bot.xmas_shown = left
+        bot.save()
+        _log("12 days: countdown posted")
+        return
+    if not x.get("countdown"):
+        return
+    if left == bot.xmas_shown:
+        return
+    if left and bot.xmas_shown and "minute" not in left and time.time() % 300 > 60:
+        return                            # hours left: redraw only every 5 minutes
+    try:
+        await ch.get_partial_message(x["countdown"]).edit(embed=xmas_countdown(left))
+    except discord.NotFound:
+        x["countdown"] = None
+    except discord.HTTPException as e:
+        _log(f"12 days: countdown edit failed: {e!r}")
+        return
+    bot.xmas_shown = left
+    if left is None:
+        x["counted"] = True
+    bot.save()
+
+
+async def xmas_tick():
+    """Post the countdown, today's gift once, and close yesterday's. Runs with every poll."""
+    cid, posts = bot.xmas["channel"], bot.xmas["posts"]
+    if not cid:
+        cid = xmas_find()
+        if not cid:
+            return
+        bot.xmas["channel"] = cid
+        bot.save()
+        _log(f"12 days: found channel {cid}")
+    today = xmas_today()
+    ch = bot.get_partial_messageable(cid)
+    if not bot.xmas.get("intro"):
+        try:
+            sent = await ch.send(embed=xmas_intro())
+        except discord.HTTPException as e:
+            _log(f"12 days: could not post the intro: {e!r}")
+            return
+        bot.xmas["intro"], bot.xmas["intro_v"] = sent.id, XMAS_INTRO_V
+        bot.save()
+    elif bot.xmas.get("intro_v", 0) < XMAS_INTRO_V:
+        await xmas_redraw_intro(ch)
+    await xmas_count(ch)
+    closed = bot.xmas.setdefault("closed", [])
+    for day, mid in list(posts.items()):
+        if int(day) < today and day not in closed:
+            try:
+                await ch.get_partial_message(mid).edit(embed=xmas_card(int(day), closed=True),
+                                                       view=xmas_view(int(day), closed=True))
+            except discord.HTTPException as e:
+                _log(f"12 days: could not close day {day}: {e!r}")
+            closed.append(day)
+            bot.save()
+    if today in XMAS_GIFTS and str(today) not in posts:
+        try:
+            sent = await ch.send(embed=xmas_card(today), view=xmas_view(today))
+        except discord.HTTPException as e:
+            _log(f"12 days: could not post day {today}: {e!r}")
+            return
+        posts[str(today)] = sent.id
+        bot.save()
+        _log(f"12 days: posted day {today}")
+
+
+@bot.tree.command(name="christmastest", description="(Mods) Post a test Claim card for one of the 12 days")
+@app_commands.describe(day="Which day's gift to test (1-12)")
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.guild_only()
+async def christmastest(interaction: discord.Interaction, day: app_commands.Range[int, 1, 12] = 1):
+    if not is_mod(interaction.user):
+        return await interaction.response.send_message("Mods only.", ephemeral=True)
+    card = xmas_card(day)
+    card.title = "[TEST] " + card.title
+    card.colour = PURPLE
+    card.set_footer(text="Mods only · pays for real · separate from the real claims · once per mod")
+    view = discord.ui.View(timeout=None)
+    view.add_item(XmasButton(day, test=True))
+    await interaction.response.send_message(embed=card, view=view)
+    record(f"/christmastest day {day} by {interaction.user}")
+
+@bot.tree.command(name="christmas", description="Make the 12 Days of Christmas channel with daily gifts")
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.guild_only()
+async def christmas(interaction: discord.Interaction):
+    guild = interaction.guild
+    if guild is None:
+        return await interaction.response.send_message("Run this in the server.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    ch = guild.get_channel(bot.xmas["channel"] or 0)
+    made = False
+    if ch is None:
+        over = {guild.default_role: discord.PermissionOverwrite(send_messages=False, add_reactions=True,
+                                                                create_public_threads=False),
+                guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, embed_links=True,
+                                                      read_message_history=True)}
+        try:
+            ch = await guild.create_text_channel(
+                XMAS_CHANNEL, overwrites=over, category=getattr(interaction.channel, "category", None),
+                topic="A Windstock gift every day from Dec 14 to Christmas. Press Claim!",
+                reason=f"/christmas by {interaction.user}")
+            made = True
+        except discord.HTTPException as e:
+            _log(f"12 days: could not make the channel: {e!r}")
+            return await interaction.followup.send(
+                "I couldn't make the channel. Give WindBot **Manage Channels** (server settings → Roles → WindBot), "
+                "then run /christmas again.", ephemeral=True)
+    try:
+        sent = await ch.send(embed=xmas_intro())
+    except discord.HTTPException:
+        return await interaction.followup.send(
+            f"I couldn't post in {ch.mention}. Give WindBot **Send Messages** and **Embed Links** there.",
+            ephemeral=True)
+    bot.xmas["channel"] = ch.id
+    bot.xmas["intro"], bot.xmas["intro_v"] = sent.id, XMAS_INTRO_V
+    bot.save()
+    record(f"/christmas by {interaction.user}: {'made' if made else 'reused'} #{ch.name}")
+    await xmas_tick()
+    await interaction.followup.send(
+        f"{'Made' if made else 'Using'} {ch.mention}. Day 1 goes up <t:{xmas_ends(0)}:R>.", ephemeral=True)
 
 
 @bot.tree.error

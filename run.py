@@ -246,7 +246,8 @@ def main(ui_stream=None):
         admin_url = f"(failed to start: {e})"
 
     print(BANNER)
-    print("  Pokemon GO 0.35 server")
+    from version import SERVER_VERSION
+    print(f"  Pokemon GO 0.35 server  v{SERVER_VERSION}")
     print("-" * 60)
     print(f"  Phone Wi-Fi DNS : {redirect_ip}"
           + (f"   (also: {', '.join(others)})" if others else ""))

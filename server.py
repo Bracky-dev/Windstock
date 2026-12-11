@@ -257,7 +257,8 @@ def main():
     httpd = LoggingHTTPSServer((BIND, PORT), Handler)
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True,
                                    do_handshake_on_connect=False)
-    log(f"PoGO private server listening on https://{BIND}:{PORT}")
+    from version import SERVER_VERSION
+    log(f"PoGO private server listening on https://{BIND}:{PORT} (server v{SERVER_VERSION})")
     log("Routes: *.pokemon.com -> PTC SSO   |   *.nianticlabs.com -> RPC")
     try:
         httpd.serve_forever()

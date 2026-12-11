@@ -243,6 +243,56 @@ DEFAULT_CONFIG = {
 }
 
 
+# Storylines handed to one trainer at a time (Windbot's 12 Days of Christmas).
+# "trainers" starts with a name no login can have, so nobody sees it until
+# grant_story() adds them (an empty list would mean everyone).
+NOBODY = "~nobody"
+GIFT_STORIES = {
+    "xmas-drummers": {
+        "id": "xmas-drummers",
+        "title": "Twelve Drummers Drumming",
+        "description": "On the twelfth day of Christmas, Windstock gave to me... a Master Ball! "
+                       "Finish this research to earn it.",
+        "trainers": [NOBODY],
+        "steps": [
+            {"tasks": [_t("catch", 12, _item(1, 12)),
+                       _t("spin", 12, _item(701, 3)),
+                       _t("throw", 3, {"kind": "stardust", "count": 500}, throw="Great")],
+             "rewards": [{"kind": "xp", "count": 1200}, _enc(124, cp=(400, 900))]},
+            {"tasks": [_t("catch", 12, _item(3, 5), ptype="Water"),
+                       _t("evolve", 3, {"kind": "xp", "count": 1000}),
+                       _t("walk", 3, _item(301, 1))],
+             "rewards": [{"kind": "stardust", "count": 2000}, _enc(131, cp=(800, 1400))]},
+            {"tasks": [_t("throw", 1, {"kind": "xp", "count": 1500}, throw="Excellent"),
+                       _t("hatch", 2, _item(202, 2)),
+                       _t("catch", 25, _item(3, 10))],
+             "rewards": [{"kind": "xp", "count": 3000}, _item(4, 1)]},
+        ],
+    },
+}
+
+
+def grant_story(user, story_id):
+    """Add a trainer to a GIFT_STORIES storyline (made in research.json the
+    first time). Safe to call twice."""
+    user = str(user or "").strip()
+    if story_id not in GIFT_STORIES or not user:
+        return {"ok": False, "error": "Unknown storyline."}
+    with _lock:
+        cfg = load_config()
+        story = next((s for s in cfg["special"] if s.get("id") == story_id), None)
+        if story is None:
+            story = copy.deepcopy(GIFT_STORIES[story_id])
+            cfg["special"].append(story)
+        who = story.setdefault("trainers", [])
+        if not who:
+            who.append(NOBODY)            # never let it fall open to everyone
+        had = user in who
+        if not had:
+            who.append(user)
+        save_config(cfg)
+    return {"ok": True, "story": story["title"], "already": had}
+
 def _fill_ids(cfg):
     """Every task/storyline gets a stable id (progress is stored against it)."""
     for i, t in enumerate(cfg["field"]["pool"]):

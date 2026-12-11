@@ -18,3 +18,4 @@ certs/
 game_master.*
 *.mp3
 *.wav
+*.before-*
