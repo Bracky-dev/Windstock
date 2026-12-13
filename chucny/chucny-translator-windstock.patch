@@ -1,5 +1,5 @@
 diff --git a/translator/core/CMakeLists.txt b/translator/core/CMakeLists.txt
-index 5631fed..39ab301 100644
+index 5631fed..ad1a7d0 100644
 --- a/translator/core/CMakeLists.txt
 +++ b/translator/core/CMakeLists.txt
 @@ -57,7 +57,7 @@ if (ANDROID)
@@ -11,6 +11,25 @@ index 5631fed..39ab301 100644
      # GLESv3 for the GLES 3.0 half of GlDriverBackend. On the device both live in the one real
      # libGLESv2.so; the NDK splits the stub libraries by version.
      # core/src for the generated dispatch and driver .inc files the Android backends include.
+@@ -67,7 +67,8 @@ if (ANDROID)
+     target_compile_definitions(zbridge PRIVATE ZB_EXPORT_C_API)
+     # --exclude-libs keeps the statically linked libc++ and friends from being exported, so
+     # they cannot clash with the app's own libc++_shared.so in the same process.
+-    target_link_options(zbridge PRIVATE -Wl,--gc-sections -Wl,--strip-all -Wl,--exclude-libs,ALL)
++    target_link_options(zbridge PRIVATE -Wl,--gc-sections -Wl,--strip-all -Wl,--exclude-libs,ALL
++        -Wl,-z,max-page-size=16384)
+ 
+     # libzbproxy.so: the arm64 proxy ART loads for each arm32 plugin library (Phase 4d). Plain C
+     # linked against nothing of ours; every link is checked by tools/check_zbproxy.py.
+@@ -75,7 +76,7 @@ if (ANDROID)
+     target_compile_options(zbproxy PRIVATE -Wall -Wextra -Werror)
+     target_link_libraries(zbproxy PRIVATE log)
+     target_link_options(zbproxy PRIVATE -Wl,--as-needed -Wl,--no-undefined -Wl,--gc-sections
+-        -Wl,--strip-all -Wl,--exclude-libs,ALL)
++        -Wl,--strip-all -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
+     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+     add_custom_command(TARGET zbproxy POST_BUILD
+         COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/check_zbproxy.py $<TARGET_FILE:zbproxy>
 diff --git a/translator/core/android/jni_env_backend.cpp b/translator/core/android/jni_env_backend.cpp
 index 063883a..7ea7f58 100644
 --- a/translator/core/android/jni_env_backend.cpp
@@ -89,10 +108,10 @@ index e9e73ce..435ee0c 100644
      struct Reflection {
 diff --git a/translator/core/android/windstock_guest.cpp b/translator/core/android/windstock_guest.cpp
 new file mode 100644
-index 0000000..4692d58
+index 0000000..141ea3b
 --- /dev/null
 +++ b/translator/core/android/windstock_guest.cpp
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,482 @@
 +// Windstock additions to Chucny's Translator (AGPL-3.0, same licence as the rest of this tree).
 +//
 +// Guest hooks + the C surface the in-app Frida agent (work/mods/android-035/t64) drives. The agent
@@ -153,19 +172,7 @@ index 0000000..4692d58
 +u32 rd32(u32 a) { u32 v; std::memcpy(&v, H(a), 4); return v; }
 +
 +// Writes into guest memory that may be mapped read-only on the host (code pages).
-+void gwrite(u32 a, const void* src, u32 n) {
-+    const u32 first = page_round_down(a), last = page_round_down(a + n - 1);
-+    std::vector<std::pair<u32, int>> saved;
-+    for (u32 p = first;; p += kPageSize) {
-+        const u8 f = mem().page_flags(p);
-+        int g = ((f & kPageRead) ? PROT_READ : 0) | ((f & kPageWrite) ? PROT_WRITE : 0) | ((f & kPageExec) ? PROT_EXEC : 0);
-+        saved.emplace_back(p, host_prot(g));
-+        ::mprotect(H(p), kPageSize, PROT_READ | PROT_WRITE);
-+        if (p == last) break;
-+    }
-+    std::memcpy(H(a), src, n);
-+    for (auto& s : saved) ::mprotect(H(s.first), kPageSize, s.second);
-+}
++void gwrite(u32 a, const void* src, u32 n) { mem().write_protected(a, src, n); }
 +void w16(u32 a, u16 v) { gwrite(a, &v, 2); }
 +void w32(u32 a, u32 v) { gwrite(a, &v, 4); }
 +
@@ -589,10 +596,10 @@ index 0000000..4692d58
 +}
 diff --git a/translator/core/android/windstock_hooks.cpp b/translator/core/android/windstock_hooks.cpp
 new file mode 100644
-index 0000000..ff157c8
+index 0000000..40cb9de
 --- /dev/null
 +++ b/translator/core/android/windstock_hooks.cpp
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,137 @@
 +// Windstock additions to Chucny's Translator (AGPL-3.0, same licence as the rest of this tree).
 +//
 +// Points the game at the Windstock server from inside the JNI bridge: the game's network layer
@@ -707,8 +714,9 @@ index 0000000..ff157c8
 +void windstock_after_native(const char* label, NativeRegs& regs) {
 +    if (!g_wsnet || !std::strstr(label, "nativeSetupConnection")) return;
 +    JNIEnv* e = reinterpret_cast<JNIEnv*>(static_cast<std::uintptr_t>(regs.x[0]));
-+    // static: x1 = class, x2 = the HttpURLConnection; instance: x1 = this, x2 = first argument
-+    jobject conn = reinterpret_cast<jobject>(static_cast<std::uintptr_t>(regs.x[2]));
++    // nativeSetupConnection(long handle, HttpURLConnection conn): static -> x1 = class, x2 = handle, x3 = conn;
++    // instance -> x1 = this, x2 = handle, x3 = conn. (x2 is the long: using it as a jobject aborts under CheckJNI.)
++    jobject conn = reinterpret_cast<jobject>(static_cast<std::uintptr_t>(regs.x[3]));
 +    jclass hc = e->FindClass("java/net/HttpURLConnection");
 +    const bool ok = conn && hc && e->IsInstanceOf(conn, hc);
 +    if (hc) e->DeleteLocalRef(hc);
@@ -743,6 +751,121 @@ index 0000000..035754b
 +void windstock_before_call(void* env, void* method, void* args, const char* sig);
 +void windstock_after_native(const char* label, NativeRegs& regs);
 +}
+diff --git a/translator/core/include/zb/guest_memory.h b/translator/core/include/zb/guest_memory.h
+index eb96843..5d16349 100644
+--- a/translator/core/include/zb/guest_memory.h
++++ b/translator/core/include/zb/guest_memory.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <mutex>
+ #include <vector>
+ 
+ namespace zb {
+@@ -30,6 +31,11 @@ int host_prot(int guest_prot);
+ 
+ // Owns the 4 GiB guest address space. A guest address g lives at host address base() + g.
+ // Every page has a flag byte; unmapped pages stay PROT_NONE inside the reservation.
++//
++// The guest always sees 4 KiB pages. The host may have larger ones (16 KiB on newer arm64 phones);
++// then several guest pages share one host page, which gets every right any of them has. Ranges that
++// do not start or end on a host page are filled in by hand instead of mapped. page_flags() stays
++// exact, so checks made through it are as strict as on a 4 KiB host.
+ class GuestMemory {
+ public:
+     GuestMemory();
+@@ -47,8 +53,16 @@ public:
+     bool protect(std::uint32_t addr, std::uint64_t len, int prot);
+     bool unmap(std::uint32_t addr, std::uint64_t len);
+ 
++    // Guest madvise on mapped pages; never touches guest pages outside the range. 0 or -errno.
++    int advise(std::uint32_t addr, std::uint64_t len, int advice);
++    int sync(std::uint32_t addr, std::uint64_t len, int flags);
++    // Writes to mapped guest memory whatever its protection (code patches).
++    bool write_protected(std::uint32_t addr, const void* src, std::uint32_t len);
++
+     // Highest free range of len bytes ending at or below limit, never below 0x10000. 0 if none.
+-    std::uint32_t find_free(std::uint64_t len, std::uint32_t limit) const;
++    // With host pages above 4 KiB the range gets host pages of its own where possible, and starts at
++    // the same place within one as file_offset does, so that a file can be mapped rather than read.
++    std::uint32_t find_free(std::uint64_t len, std::uint32_t limit, std::uint64_t file_offset = 0) const;
+     bool range_free(std::uint32_t addr, std::uint64_t len) const;
+ 
+     // True if every page touched by [addr, addr + len) is mapped with all `need` flags.
+@@ -58,10 +72,32 @@ public:
+     std::uint8_t page_flags(std::uint32_t addr) const { return pages_[addr >> 12]; }
+ 
+ private:
++    // What backs a host page, where that differs from the guest's view (large host pages only).
++    enum class Backing : std::uint8_t {
++        Anonymous,
++        File,         // private file mapping
++        SharedFile,   // writes would reach the file
++        PastEnd,      // file mapping beyond the end of the file: any access raises SIGBUS
++        CopiedFile,   // anonymous memory holding file contents, perhaps beside plain memory
++    };
++
+     void set_flags(std::uint32_t addr, std::uint64_t len, std::uint8_t flags);
++    bool large_pages() const { return host_page_ != kPageSize; }
++    std::uint64_t host_down(std::uint64_t v) const { return v & ~(host_page_ - 1); }
++    std::uint64_t host_up(std::uint64_t v) const { return (v + host_page_ - 1) & ~(host_page_ - 1); }
++    int combined_prot(std::uint64_t host_page) const;
++    bool pages_free(std::uint64_t from, std::uint64_t to) const;
++    bool apply_prot(std::uint64_t from, std::uint64_t to);
++    bool open_page(std::uint64_t host_page);
++    void set_backing(std::uint64_t from, std::uint64_t to, Backing backing);
++    bool map_large(std::uint64_t from, std::uint64_t to, int prot, int share_flags, int fd, std::uint64_t offset);
+ 
+     std::uint8_t* base_ = nullptr;
++    std::uint64_t host_page_ = kPageSize;
+     std::vector<std::uint8_t> pages_;
++    std::vector<Backing> backing_;  // per host page; empty when host pages are 4 KiB
++    std::vector<std::uint8_t> from_file_;  // per guest page, same condition
++    std::mutex mutex_;              // host protections are read-modify-write
+ };
+ 
+ }  // namespace zb
+diff --git a/translator/core/include/zb/guest_thread.h b/translator/core/include/zb/guest_thread.h
+index 99fdc67..4328c77 100644
+--- a/translator/core/include/zb/guest_thread.h
++++ b/translator/core/include/zb/guest_thread.h
+@@ -33,6 +33,13 @@ int host_interrupt_signal();
+ 
+ // Translated-code cache of one JIT. Carrier JITs only run thread start-up and parking.
+ inline constexpr std::size_t kDefaultCodeCacheSize = 32 * 1024 * 1024;
++// Worker threads translate their own copy of every block they run; cap them so many threads cannot
++// exhaust RAM (Android's low-memory killer).
++inline constexpr std::size_t kChildCodeCacheSize = 8 * 1024 * 1024;
++// A Java thread running guest code. UnityMain is one, and it runs the game's whole 22 MB libil2cpp:
++// with the workers' 8 MiB it kept throwing translated code away and translating it again. Only
++// what is filled takes RAM, and the other Java threads run little guest code.
++inline constexpr std::size_t kBorrowerCodeCacheSize = 96 * 1024 * 1024;
+ inline constexpr std::size_t kCarrierCodeCacheSize = 2 * 1024 * 1024;
+ // Turbo mode: the largest code cache Dynarmic supports on an arm64 host. A guest that compiles and
+ // evicts as it runs (IL2CPP's 22 MB libil2cpp is the extreme case) stops re-translating blocks it
+@@ -109,6 +116,10 @@ public:
+     // stops its threads with a signal (the Boehm collector of IL2CPP does) never proceeds.
+     void begin_blocking();
+     void end_blocking();
++    // Set by interrupt(), read by zb_interruptible_syscall just before it enters the kernel. Clear
++    // it BEFORE checking for pending signals: a signal posted after the check then sets it again.
++    void clear_interrupt_request() { interrupt_word_.store(0); }
++    const std::uint32_t* interrupt_word() const { return reinterpret_cast<const std::uint32_t*>(&interrupt_word_); }
+     bool blocking() const { return blocking_.load() != 0; }
+     // Breaks this thread's blocking host syscall, if it is in one. Async-signal-safe.
+     void interrupt();
+@@ -180,6 +191,10 @@ private:
+     // futex word; std::atomic<std::uint32_t> has the layout of std::uint32_t.
+     std::atomic<std::uint32_t> park_word_{0};
+     std::atomic<std::uint32_t> blocking_{0};
++    std::atomic<std::uint32_t> interrupt_word_{0};
++    // The host thread that is in the blocking syscall. Not `tid`: a borrower carries the tid of its
++    // parked carrier, so signalling `tid` would wake the carrier and leave the borrower asleep.
++    std::atomic<std::int32_t> blocking_host_tid_{0};
+ };
+ 
+ }  // namespace zb
 diff --git a/translator/core/include/zb/host_egl.h b/translator/core/include/zb/host_egl.h
 index 0a50c2a..3563f56 100644
 --- a/translator/core/include/zb/host_egl.h
@@ -829,6 +952,443 @@ index 686ed0c..94cfe6f 100644
      kinds_.emplace(handle, kind);
      return handle;
  }
+diff --git a/translator/core/src/guest_memory.cpp b/translator/core/src/guest_memory.cpp
+index 1aa42ea..7e8ed58 100644
+--- a/translator/core/src/guest_memory.cpp
++++ b/translator/core/src/guest_memory.cpp
+@@ -1,7 +1,10 @@
+ #include "zb/guest_memory.h"
+ 
+ #include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
+ 
++#include <algorithm>
+ #include <cerrno>
+ #include <cstring>
+ 
+@@ -42,6 +45,13 @@ GuestMemory::GuestMemory() : pages_(static_cast<std::size_t>(kGuestSpaceSize >>
+         return;
+     }
+     base_ = static_cast<std::uint8_t*>(p);
++    const long page = ::sysconf(_SC_PAGESIZE);
++    if (page > static_cast<long>(kPageSize)) {
++        host_page_ = static_cast<std::uint64_t>(page);
++        backing_.assign(static_cast<std::size_t>(kGuestSpaceSize / host_page_), Backing::Anonymous);
++        from_file_.assign(pages_.size(), 0);
++        log("host pages are %ld KiB; guest pages stay 4 KiB", page / 1024);
++    }
+ }
+ 
+ GuestMemory::~GuestMemory() {
+@@ -52,9 +62,152 @@ void GuestMemory::set_flags(std::uint32_t addr, std::uint64_t len, std::uint8_t
+     std::memset(pages_.data() + (addr >> 12), flags, static_cast<std::size_t>(page_round_up(len) >> 12));
+ }
+ 
++int GuestMemory::combined_prot(std::uint64_t host_page) const {
++    std::uint8_t all = 0;
++    for (std::uint64_t p = host_page; p < host_page + host_page_; p += kPageSize) all |= pages_[p >> 12];
++    return host_prot(((all & kPageRead) ? PROT_READ : 0) | ((all & kPageWrite) ? PROT_WRITE : 0) |
++                     ((all & kPageExec) ? PROT_EXEC : 0));
++}
++
++bool GuestMemory::pages_free(std::uint64_t from, std::uint64_t to) const {
++    for (std::uint64_t p = from; p < to; p += kPageSize) {
++        if (pages_[p >> 12] != 0) return false;
++    }
++    return true;
++}
++
++// Gives the host pages of [from, to) the protection their guest pages ask for together.
++bool GuestMemory::apply_prot(std::uint64_t from, std::uint64_t to) {
++    from = host_down(from);
++    to = host_up(to);
++    while (from < to) {
++        const int prot = combined_prot(from);
++        std::uint64_t end = from + host_page_;
++        while (end < to && combined_prot(end) == prot) end += host_page_;
++        if (mprotect(base_ + from, end - from, prot) != 0) return false;
++        from = end;
++    }
++    return true;
++}
++
++void GuestMemory::set_backing(std::uint64_t from, std::uint64_t to, Backing backing) {
++    for (std::uint64_t p = from; p < to; p += host_page_) backing_[p / host_page_] = backing;
++}
++
++// Makes a host page writable from here without the write reaching a file. Its other guest pages keep
++// their contents and stay readable throughout; apply_prot restores the protection.
++bool GuestMemory::open_page(std::uint64_t host_page) {
++    Backing& backing = backing_[host_page / host_page_];
++    if (backing == Backing::SharedFile || backing == Backing::PastEnd) {
++        void* copy = mmap(nullptr, host_page_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++        if (copy == MAP_FAILED) return false;
++        if (backing == Backing::SharedFile) {
++            if (mprotect(base_ + host_page, host_page_, PROT_READ) != 0) {
++                munmap(copy, host_page_);
++                return false;
++            }
++            std::memcpy(copy, base_ + host_page, host_page_);
++        }
++#if defined(__linux__)
++        if (mremap(copy, host_page_, host_page_, MREMAP_MAYMOVE | MREMAP_FIXED, base_ + host_page) == MAP_FAILED) {
++            munmap(copy, host_page_);
++            return false;
++        }
++#else
++        void* p = mmap(base_ + host_page, host_page_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
++        if (p != MAP_FAILED) std::memcpy(p, copy, host_page_);
++        munmap(copy, host_page_);
++        if (p == MAP_FAILED) return false;
++#endif
++        backing = Backing::CopiedFile;
++        return true;
++    }
++    return mprotect(base_ + host_page, host_page_, PROT_READ | PROT_WRITE) == 0;
++}
++
++// Maps [from, to), anonymous if fd < 0, on a host whose pages are larger than the guest's.
++bool GuestMemory::map_large(std::uint64_t from, std::uint64_t to, int prot, int share_flags, int fd, std::uint64_t offset) {
++    std::uint64_t inner_from = host_up(from);
++    std::uint64_t inner_to = host_down(to);
++    const bool file = fd >= 0;
++    const bool direct = file && ((from ^ offset) & (host_page_ - 1)) == 0;
++    std::uint64_t file_end = kGuestSpaceSize + offset;  // guest address where the file stops; far away if unknown
++    if (direct) {
++        struct stat st;
++        if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
++            const auto size = static_cast<std::uint64_t>(st.st_size);
++            file_end = size > offset ? from + (size - offset) : from;
++        }
++        // An edge page nobody else uses can be mapped whole.
++        if (inner_from != from && pages_free(host_down(from), from) &&
++            (host_up(to) != inner_from || pages_free(to, host_up(to)))) {
++            inner_from = host_down(from);
++        }
++        if (inner_to != to && pages_free(to, host_up(to)) && host_down(to) >= inner_from) inner_to = host_up(to);
++    }
++    if (inner_from < inner_to) {
++        void* p;
++        if (direct) {
++            p = mmap(base_ + inner_from, inner_to - inner_from, host_prot(prot),
++                     (share_flags & (MAP_SHARED | MAP_PRIVATE)) | MAP_FIXED, fd,
++                     static_cast<off_t>(offset - from + inner_from));
++        } else {
++            p = mmap(base_ + inner_from, inner_to - inner_from, file ? (PROT_READ | PROT_WRITE) : host_prot(prot),
++                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
++        }
++        if (p == MAP_FAILED) return false;
++        if (direct) {
++            const std::uint64_t past = std::clamp(host_up(file_end), inner_from, inner_to);
++            set_backing(inner_from, past, (share_flags & MAP_SHARED) ? Backing::SharedFile : Backing::File);
++            set_backing(past, inner_to, Backing::PastEnd);
++        } else {
++            set_backing(inner_from, inner_to, file ? Backing::CopiedFile : Backing::Anonymous);
++        }
++    }
++    if (file && (share_flags & MAP_SHARED) && (prot & PROT_WRITE) &&
++        (!direct || inner_from > from || inner_to < to)) {
++        log("shared writable mapping at 0x%08llx is partly a copy: writes there will not reach the file",
++            static_cast<unsigned long long>(from));
++    }
++
++    std::vector<std::uint8_t> buffer(file ? 64 * 1024 : 0);
++    const auto fill = [&](std::uint64_t start, std::uint64_t end) {
++        std::uint64_t done = start;
++        while (file && done < end) {
++            // Not straight into guest memory, which may itself map this file.
++            const ssize_t n = ::pread(fd, buffer.data(), std::min<std::uint64_t>(buffer.size(), end - done),
++                                      static_cast<off_t>(offset + (done - from)));
++            if (n < 0 && errno == EINTR) continue;
++            if (n < 0) return false;
++            if (n == 0) break;
++            std::memcpy(base_ + done, buffer.data(), static_cast<std::size_t>(n));
++            done += static_cast<std::uint64_t>(n);
++        }
++        std::memset(base_ + done, 0, end - done);
++        return true;
++    };
++    if (file && !direct && inner_from < inner_to && !fill(inner_from, inner_to)) return false;
++    for (std::uint64_t h = host_down(from); h < to; h += host_page_) {
++        if (h >= inner_from && h < inner_to) {  // skip the part that is mapped
++            h = inner_to - host_page_;
++            continue;
++        }
++        const bool alone = pages_free(h, std::max(h, from)) && pages_free(std::min(to, h + host_page_), h + host_page_);
++        if (!open_page(h)) return false;
++        if (file) backing_[h / host_page_] = Backing::CopiedFile;
++        else if (alone) backing_[h / host_page_] = Backing::Anonymous;
++        if (!fill(std::max(h, from), std::min(to, h + host_page_))) return false;
++    }
++    set_flags(static_cast<std::uint32_t>(from), to - from, flags_from_prot(prot));
++    std::memset(from_file_.data() + (from >> 12), file ? 1 : 0, static_cast<std::size_t>((to - from) >> 12));
++    return apply_prot(from, to);
++}
++
+ bool GuestMemory::map_anon(std::uint32_t addr, std::uint64_t len, int prot) {
+     len = page_round_up(len);
+     if (!ok() || !range_valid(addr, len)) return false;
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (large_pages()) return map_large(addr, addr + len, prot, 0, -1, 0);
+     void* p = mmap(base_ + addr, len, host_prot(prot), MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+     if (p == MAP_FAILED) return false;
+     set_flags(addr, len, flags_from_prot(prot));
+@@ -64,6 +217,14 @@ bool GuestMemory::map_anon(std::uint32_t addr, std::uint64_t len, int prot) {
+ bool GuestMemory::map_file(std::uint32_t addr, std::uint64_t len, int prot, int share_flags, int fd, std::uint64_t offset) {
+     len = page_round_up(len);
+     if (!ok() || !range_valid(addr, len)) return false;
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (large_pages()) {
++        if (fd < 0) {
++            errno = EBADF;
++            return false;
++        }
++        return map_large(addr, addr + len, prot, share_flags, fd, offset);
++    }
+     int flags = (share_flags & (MAP_SHARED | MAP_PRIVATE)) | MAP_FIXED;
+     void* p = mmap(base_ + addr, len, host_prot(prot), flags, fd, static_cast<off_t>(offset));
+     if (p == MAP_FAILED) return false;
+@@ -74,6 +235,18 @@ bool GuestMemory::map_file(std::uint32_t addr, std::uint64_t len, int prot, int
+ bool GuestMemory::protect(std::uint32_t addr, std::uint64_t len, int prot) {
+     len = page_round_up(len);
+     if (!ok() || !range_valid(addr, len) || !accessible(addr, len, 0)) return false;
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (large_pages()) {
++        const std::vector<std::uint8_t> before(pages_.begin() + (addr >> 12),
++                                               pages_.begin() + static_cast<std::ptrdiff_t>((addr + len) >> 12));
++        set_flags(addr, len, flags_from_prot(prot));
++        if (apply_prot(addr, addr + len)) return true;
++        const int error = errno;
++        std::copy(before.begin(), before.end(), pages_.begin() + (addr >> 12));
++        apply_prot(addr, addr + len);
++        errno = error;
++        return false;
++    }
+     if (mprotect(base_ + addr, len, host_prot(prot)) != 0) return false;
+     set_flags(addr, len, flags_from_prot(prot));
+     return true;
+@@ -82,13 +255,79 @@ bool GuestMemory::protect(std::uint32_t addr, std::uint64_t len, int prot) {
+ bool GuestMemory::unmap(std::uint32_t addr, std::uint64_t len) {
+     len = page_round_up(len);
+     if (!ok() || !range_valid(addr, len)) return false;
+-    void* p = mmap(base_ + addr, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
+-    if (p == MAP_FAILED) return false;
++    std::lock_guard<std::mutex> lock(mutex_);
++    std::uint64_t from = addr, to = addr + len;
++    if (large_pages()) {
++        set_flags(addr, len, 0);
++        // Host pages still used by a neighbour stay; the others go back to the reservation.
++        from = pages_free(host_down(from), from) ? host_down(from) : host_up(from);
++        to = pages_free(to, host_up(to)) ? host_up(to) : host_down(to);
++        if (from < to) set_backing(from, to, Backing::Anonymous);
++    }
++    if (from < to) {
++        void* p = mmap(base_ + from, to - from, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
++        if (p == MAP_FAILED) return false;
++    }
++    if (large_pages()) return apply_prot(addr, addr + len);
+     set_flags(addr, len, 0);
+     return true;
+ }
+ 
+-std::uint32_t GuestMemory::find_free(std::uint64_t len, std::uint32_t limit) const {
++int GuestMemory::advise(std::uint32_t addr, std::uint64_t len, int advice) {
++    len = page_round_up(len);
++    if (!ok() || !range_valid(addr, len)) return -EINVAL;
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (!large_pages()) return ::madvise(base_ + addr, len, advice) == 0 ? 0 : -errno;
++    const std::uint64_t to = addr + len;
++    for (std::uint64_t p = addr; p < to;) {
++        const std::uint64_t h = host_down(p);
++        const Backing backing = backing_[h / host_page_];
++        std::uint64_t end = std::min(to, h + host_page_);
++        if (p == h && end == h + host_page_ && !(advice == MADV_DONTNEED && backing == Backing::CopiedFile)) {
++            while (end + host_page_ <= to && backing_[end / host_page_] == backing) end += host_page_;
++            if (::madvise(base_ + p, end - p, advice) != 0) return -errno;
++        } else if (advice == MADV_DONTNEED) {
++            // Guests count on dropped anonymous memory reading as zero. File contents may stay.
++            if (!open_page(h)) return -errno;
++            for (std::uint64_t g = p; g < end; g += kPageSize) {
++                if (from_file_[g >> 12] == 0) std::memset(base_ + g, 0, kPageSize);
++            }
++            if (!apply_prot(p, end)) return -errno;
++        }
++        p = end;
++    }
++    return 0;
++}
++
++int GuestMemory::sync(std::uint32_t addr, std::uint64_t len, int flags) {
++    const std::uint64_t from = host_down(addr);
++    return ::msync(base_ + from, host_up(addr + len) - from, flags) == 0 ? 0 : -errno;
++}
++
++bool GuestMemory::write_protected(std::uint32_t addr, const void* src, std::uint32_t len) {
++    if (!ok() || !accessible(addr, len, 0)) return false;
++    if (len == 0) return true;
++    std::lock_guard<std::mutex> lock(mutex_);
++    const std::uint64_t from = host_down(addr), to = host_up(static_cast<std::uint64_t>(addr) + len);
++    for (std::uint64_t h = from; h < to; h += host_page_) {
++        if (large_pages() ? !open_page(h) : mprotect(base_ + h, host_page_, PROT_READ | PROT_WRITE) != 0) return false;
++    }
++    std::memcpy(base_ + addr, src, len);
++    return apply_prot(from, to);
++}
++
++std::uint32_t GuestMemory::find_free(std::uint64_t len, std::uint32_t limit, std::uint64_t file_offset) const {
++    if (large_pages() && len != 0) {
++        const std::uint64_t phase = file_offset & (host_page_ - 1) & ~static_cast<std::uint64_t>(kPageMask);
++        const std::uint64_t need = host_up(phase + page_round_up(len));
++        std::uint64_t run = 0;
++        for (std::uint64_t h = host_down(limit); h > (static_cast<std::uint64_t>(kLowestAllocPage) << 12);) {
++            h -= host_page_;
++            run = pages_free(h, h + host_page_) ? run + host_page_ : 0;
++            if (run == need) return static_cast<std::uint32_t>(h + phase);
++        }
++        // No range of its own left: share host pages.
++    }
+     const std::uint64_t pages = page_round_up(len) >> 12;
+     const std::uint64_t top = limit >> 12;
+     if (pages == 0 || top < kLowestAllocPage || top - kLowestAllocPage < pages) return 0;
+diff --git a/translator/core/src/guest_thread.cpp b/translator/core/src/guest_thread.cpp
+index b4d6262..b62d7f6 100644
+--- a/translator/core/src/guest_thread.cpp
++++ b/translator/core/src/guest_thread.cpp
+@@ -56,16 +56,19 @@ GuestThread::GuestThread(GuestMemory& mem, Dynarmic::ExclusiveMonitor* monitor,
+     cfg.processor_id = processor_id;
+     cfg.arch_version = Dynarmic::A32::ArchVersion::v8;
+     cfg.fastmem_pointer = static_cast<std::uintptr_t>(reinterpret_cast<std::uintptr_t>(mem.base()));
++    cfg.fastmem_exclusive_access = true;
+     cfg.coprocessors[15] = cp15_;
+     // Every run gets all of the safe optimizations (the Dynarmic default, restated so the intent
+     // is readable here). Turbo adds the two unsafe flags that no app can branch on: FRECPE and
+     // FRSQRTE become no more exact than the spec permits, and NaN results need no fixup. The
+     // unsafe flags only take effect together with unsafe_optimizations, by Dynarmic's design.
+-    cfg.optimizations = Dynarmic::all_safe_optimizations;
++    // Plus one unsafe one, always: vector arithmetic (skinning, audio) keeps denormals and NaN
++    // payloads as scalar arithmetic does, instead of switching the host's FP mode per instruction.
++    cfg.optimizations = Dynarmic::all_safe_optimizations | Dynarmic::OptimizationFlag::Unsafe_IgnoreStandardFPCRValue;
++    cfg.unsafe_optimizations = true;
+     if (turbo) {
+         cfg.optimizations |= Dynarmic::OptimizationFlag::Unsafe_ReducedErrorFP |
+                              Dynarmic::OptimizationFlag::Unsafe_InaccurateNaN;
+-        cfg.unsafe_optimizations = true;
+     }
+     cfg.define_unpredictable_behaviour = true;
+     cfg.enable_cycle_counting = false;
+@@ -202,6 +205,7 @@ void GuestThread::invalidate(std::uint32_t addr, std::uint32_t len) {
+ }
+ 
+ void GuestThread::begin_blocking() {
++    blocking_host_tid_.store(static_cast<std::int32_t>(::syscall(SYS_gettid)));
+     blocking_.store(1);
+ }
+ 
+@@ -212,8 +216,9 @@ void GuestThread::end_blocking() {
+ void GuestThread::interrupt() {
+     // seq_cst: the poster sets the pending bit before reading this flag, and the waiter sets the
+     // flag before it checks for pending signals, so at least one of the two sees the other.
+-    if (blocking_.load() == 0 || tid == 0) return;
+-    ::syscall(SYS_tgkill, ::getpid(), tid, host_interrupt_signal());
++    interrupt_word_.store(1);
++    if (blocking_.load() == 0) return;
++    ::syscall(SYS_tgkill, ::getpid(), blocking_host_tid_.load(), host_interrupt_signal());
+ }
+ 
+ void GuestThread::post_signal(const g::siginfo32& info) {
+@@ -295,29 +300,33 @@ void GuestThread::MemoryWrite64(std::uint32_t vaddr, std::uint64_t value) {
+     if (check_access(vaddr, 8, kPageWrite, true)) store(mem_.base() + vaddr, value);
+ }
+ 
+-// The ExclusiveMonitor serializes these calls; compare-then-write is atomic under its lock.
++// A real compare-and-swap: guest threads also write the same word with plain stores (releasing a
++// lock, for one), which go straight to memory and take part in no lock of ours.
++template <typename T>
++bool compare_and_swap(std::uint8_t* at, T expected, T value) {
++    if (reinterpret_cast<std::uintptr_t>(at) % sizeof(T) != 0) {  // faults on real hardware
++        if (load<T>(at) != expected) return false;
++        store(at, value);
++        return true;
++    }
++    return __atomic_compare_exchange_n(reinterpret_cast<T*>(at), &expected, value, false, __ATOMIC_SEQ_CST,
++                                       __ATOMIC_RELAXED);
++}
++
+ bool GuestThread::MemoryWriteExclusive8(std::uint32_t vaddr, std::uint8_t value, std::uint8_t expected) {
+-    if (!check_access(vaddr, 1, kPageRead | kPageWrite, true) || mem_.base()[vaddr] != expected) return false;
+-    mem_.base()[vaddr] = value;
+-    return true;
++    return check_access(vaddr, 1, kPageRead | kPageWrite, true) && compare_and_swap(mem_.base() + vaddr, expected, value);
+ }
+ 
+ bool GuestThread::MemoryWriteExclusive16(std::uint32_t vaddr, std::uint16_t value, std::uint16_t expected) {
+-    if (!check_access(vaddr, 2, kPageRead | kPageWrite, true) || load<std::uint16_t>(mem_.base() + vaddr) != expected) return false;
+-    store(mem_.base() + vaddr, value);
+-    return true;
++    return check_access(vaddr, 2, kPageRead | kPageWrite, true) && compare_and_swap(mem_.base() + vaddr, expected, value);
+ }
+ 
+ bool GuestThread::MemoryWriteExclusive32(std::uint32_t vaddr, std::uint32_t value, std::uint32_t expected) {
+-    if (!check_access(vaddr, 4, kPageRead | kPageWrite, true) || load<std::uint32_t>(mem_.base() + vaddr) != expected) return false;
+-    store(mem_.base() + vaddr, value);
+-    return true;
++    return check_access(vaddr, 4, kPageRead | kPageWrite, true) && compare_and_swap(mem_.base() + vaddr, expected, value);
+ }
+ 
+ bool GuestThread::MemoryWriteExclusive64(std::uint32_t vaddr, std::uint64_t value, std::uint64_t expected) {
+-    if (!check_access(vaddr, 8, kPageRead | kPageWrite, true) || load<std::uint64_t>(mem_.base() + vaddr) != expected) return false;
+-    store(mem_.base() + vaddr, value);
+-    return true;
++    return check_access(vaddr, 8, kPageRead | kPageWrite, true) && compare_and_swap(mem_.base() + vaddr, expected, value);
+ }
+ 
+ std::optional<std::uint32_t> GuestThread::MemoryReadCode(std::uint32_t vaddr) {
+diff --git a/translator/core/src/hang_watchdog.cpp b/translator/core/src/hang_watchdog.cpp
+index 34e34e3..06b70c3 100644
+--- a/translator/core/src/hang_watchdog.cpp
++++ b/translator/core/src/hang_watchdog.cpp
+@@ -24,7 +24,8 @@ namespace {
+ // diagnostics); a slot is identified by `tid` with 0 meaning free.
+ constexpr std::size_t kMaxSlots = 256;
+ 
+-struct Slot {
++// A cache line each: neighbouring slots are written by different threads all the time.
++struct alignas(64) Slot {
+     std::atomic<bool> in_progress{false};
+     std::atomic<std::int32_t> tid{0};
+     std::atomic<std::uint8_t> kind{static_cast<std::uint8_t>(ThreadActivityKind::kNone)};
+@@ -34,14 +35,16 @@ struct Slot {
+ 
+ Slot g_slots[kMaxSlots];
+ 
++// The slot this thread claimed, and for which tid.
++thread_local Slot* mine = nullptr;
++thread_local std::int32_t mine_tid = 0;
++
+ }  // namespace
+ 
+ void record_thread_activity(std::int32_t tid, ThreadActivityKind kind, std::uint32_t id) {
+     if (tid == 0) return;
+     // This runs on every guest syscall and host call, so the common path must not scan the table:
+     // each thread remembers its own slot after claiming it once.
+-    static thread_local Slot* mine = nullptr;
+-    static thread_local std::int32_t mine_tid = 0;
+     if (mine != nullptr && mine_tid == tid) {
+         mine->kind.store(static_cast<std::uint8_t>(kind), std::memory_order_relaxed);
+         mine->id.store(id, std::memory_order_relaxed);
+@@ -80,6 +83,11 @@ void record_thread_activity(std::int32_t tid, ThreadActivityKind kind, std::uint
+ }
+ 
+ void record_thread_activity_done(std::int32_t tid) {
++    // As often as record_thread_activity(), so no scan on the common path here either.
++    if (mine != nullptr && mine_tid == tid) {
++        mine->in_progress.store(false, std::memory_order_relaxed);
++        return;
++    }
+     for (Slot& slot : g_slots) {
+         if (slot.tid.load(std::memory_order_relaxed) == tid) {
+             slot.in_progress.store(false, std::memory_order_relaxed);
 diff --git a/translator/core/src/initial_stack.cpp b/translator/core/src/initial_stack.cpp
 index dd91620..55d0f49 100644
 --- a/translator/core/src/initial_stack.cpp
@@ -848,6 +1408,105 @@ index dd91620..55d0f49 100644
          for (std::size_t i = 0; i < sizeof random_bytes; ++i) random_bytes[i] = static_cast<std::uint8_t>(i * 37 + 11);
      }
      const std::uint32_t random_addr = push_bytes(random_bytes, sizeof random_bytes);
+diff --git a/translator/core/src/jni/host_jni_data.cpp b/translator/core/src/jni/host_jni_data.cpp
+index 5086145..0e53c7a 100644
+--- a/translator/core/src/jni/host_jni_data.cpp
++++ b/translator/core/src/jni/host_jni_data.cpp
+@@ -53,7 +53,8 @@ std::uint32_t HostJni::Impl::mirror_direct_buffer(JniBackend::Env env, JniBacken
+     {
+         std::lock_guard<std::mutex> lock(mirror_mutex);
+         auto found = mirrors.find(host);
+-        if (found != mirrors.end()) guest = found->second.guest;
++        // A mirror made for a smaller buffer at the same address does not cover this one.
++        if (found != mirrors.end() && found->second.size >= size) guest = found->second.guest;
+         if (guest == 0 && mirrored_bytes + size > kMirrorCapBytes) {
+             ++mirror_failures;
+             failure = "over-cap";
+@@ -77,16 +78,24 @@ std::uint32_t HostJni::Impl::mirror_direct_buffer(JniBackend::Env env, JniBacken
+     }
+     std::lock_guard<std::mutex> lock(mirror_mutex);
+     auto found = mirrors.find(host);
++    if (found != mirrors.end() && found->second.size < size) {
++        if (found->second.global != 0) backend.delete_global_ref(env, found->second.global);
++        mirrored_bytes -= found->second.size;
++        mirrors.erase(found);
++        found = mirrors.end();
++    }
+     if (found == mirrors.end()) {
+         // A concurrent call may have mirrored the same buffer first; then its allocation wins and
+         // ours is simply left unused (the guest heap keeps it, which is bounded by the cap).
+-        found = mirrors.emplace(host, BufferMirror{guest, size, backend.new_global_ref(env, buffer)}).first;
++        found = mirrors.emplace(host, BufferMirror{guest, size, backend.new_global_ref(env, buffer),
++                                                   std::vector<std::uint8_t>(size)}).first;
+         mirrored_bytes += size;
+     }
+     // Java may have written into the buffer since the last call, so refresh the copy. A guest
+     // write made before this point is overwritten; that is the documented cost of the mirror.
+     const std::uint64_t bytes = std::min(size, found->second.size);
+-    std::memcpy(runtime.memory().base() + found->second.guest, host, bytes);
++    std::memcpy(found->second.synced.data(), host, bytes);
++    std::memcpy(runtime.memory().base() + found->second.guest, found->second.synced.data(), bytes);
+     return found->second.guest;
+ }
+ 
+@@ -94,7 +103,7 @@ void HostJni::Impl::flush_buffer_mirrors(JniBackend::Env env) {
+     std::lock_guard<std::mutex> lock(mirror_mutex);
+     const std::uint8_t* base = runtime.memory().base();
+     for (auto it = mirrors.begin(); it != mirrors.end();) {
+-        const BufferMirror& mirror = it->second;
++        BufferMirror& mirror = it->second;
+         // Ask Java again rather than trusting the address we stored: a buffer whose memory moved,
+         // shrank or went away must never be written through a stale pointer.
+         const void* host = mirror.global != 0 ? backend.get_direct_buffer_address(env, mirror.global) : nullptr;
+@@ -108,7 +117,22 @@ void HostJni::Impl::flush_buffer_mirrors(JniBackend::Env env) {
+             it = mirrors.erase(it);
+             continue;
+         }
+-        std::memcpy(const_cast<void*>(host), base + mirror.guest, mirror.size);
++        const std::uint8_t* guest = base + mirror.guest;
++        if (std::memcmp(guest, mirror.synced.data(), mirror.size) != 0) {
++            auto* out = static_cast<std::uint8_t*>(const_cast<void*>(host));
++            // Through a local copy: the guest may still be writing, and the Java buffer and
++            // `synced` must get the same bytes.
++            std::uint8_t block[64];
++            for (std::uint64_t at = 0; at < mirror.size; at += sizeof block) {
++                const std::uint64_t length = std::min<std::uint64_t>(sizeof block, mirror.size - at);
++                std::memcpy(block, guest + at, length);
++                std::uint8_t* synced = mirror.synced.data() + at;
++                if (std::memcmp(block, synced, length) == 0) continue;
++                for (std::uint64_t i = 0; i < length; ++i) {
++                    if (block[i] != synced[i]) out[at + i] = synced[i] = block[i];
++                }
++            }
++        }
+         ++it;
+     }
+ }
+diff --git a/translator/core/src/jni/host_jni_internal.h b/translator/core/src/jni/host_jni_internal.h
+index 8912a86..925597c 100644
+--- a/translator/core/src/jni/host_jni_internal.h
++++ b/translator/core/src/jni/host_jni_internal.h
+@@ -95,6 +95,11 @@ struct HostJni::Impl {
+         // into, alive. Without it the collector frees that memory and the write-back lands in
+         // whatever ART put there next (a crash inside the collector's own root scan).
+         JniBackend::Ref global = 0;
++        // The bytes Java and the guest last agreed on. Only what the guest changed since then is
++        // written back: the flush runs when ANY native method returns, so writing whole buffers
++        // back would undo what Java is putting into one of them on another thread at that moment
++        // (a network reply read into a direct buffer turned into the previous reply that way).
++        std::vector<std::uint8_t> synced{};
+     };
+     // Total mirrored bytes are capped so a runaway guest cannot exhaust guest memory.
+     static constexpr std::uint64_t kMirrorCapBytes = 64u * 1024u * 1024u;
+@@ -135,7 +140,7 @@ struct HostJni::Impl {
+     // first; 0 when it cannot be mirrored, with failure set to the reason.
+     std::uint32_t mirror_direct_buffer(JniBackend::Env env, JniBackend::Ref buffer, const void* host,
+                                        std::int64_t capacity, const char*& failure);
+-    // Copies every mirror back into its Java buffer. The one guest -> host sync point.
++    // Copies what the guest wrote into its mirrors back into the Java buffers. The one guest -> host sync point.
+     void flush_buffer_mirrors(JniBackend::Env env);
+ 
+     // Host-call groups; each returns false for indices it does not serve.
 diff --git a/translator/core/src/jni/host_jni_natives.cpp b/translator/core/src/jni/host_jni_natives.cpp
 index f105704..9d9381d 100644
 --- a/translator/core/src/jni/host_jni_natives.cpp
@@ -921,7 +1580,7 @@ index 699f0fa..0160d5a 100644
      return impl_->process.memory();
  }
 diff --git a/translator/core/src/process.cpp b/translator/core/src/process.cpp
-index 00bd12e..58db6b7 100644
+index 00bd12e..6cd1b94 100644
 --- a/translator/core/src/process.cpp
 +++ b/translator/core/src/process.cpp
 @@ -209,6 +209,20 @@ void Process::record_file_mapping(std::uint32_t start, std::uint32_t length, std
@@ -945,11 +1604,378 @@ index 00bd12e..58db6b7 100644
  std::vector<std::string> Process::mapped_file_paths() const {
      std::vector<std::string> paths;
      for (auto it = file_mappings_.rbegin(); it != file_mappings_.rend(); ++it) {
+@@ -392,7 +406,7 @@ std::unique_ptr<GuestThread> Process::create_borrower(GuestThread& carrier) {
+     if (processor_id < 0) return nullptr;
+     auto borrower =
+         std::make_unique<GuestThread>(mem_, monitor_.get(), static_cast<std::size_t>(processor_id), precise_faults_,
+-                                      kDefaultCodeCacheSize, turbo_);
++                                      kBorrowerCodeCacheSize, turbo_);
+     borrower->regs().fill(0);
+     borrower->regs()[13] = carrier.regs()[13] & ~7u;
+     borrower->ext_regs().fill(0);
+@@ -700,7 +714,7 @@ std::int32_t Process::clone_thread(GuestThread& parent, std::uint32_t flags, std
+     if (processor_id < 0) return -EAGAIN;
+ 
+     const std::size_t code_cache_size =
+-        parent.child_code_cache_size != 0 ? parent.child_code_cache_size : kDefaultCodeCacheSize;
++        parent.child_code_cache_size != 0 ? parent.child_code_cache_size : kChildCodeCacheSize;
+     auto child = std::make_unique<GuestThread>(mem_, monitor_.get(), static_cast<std::size_t>(processor_id),
+                                                precise_faults_, code_cache_size, turbo_);
+     child->regs() = parent.regs();
+diff --git a/translator/core/src/signals.cpp b/translator/core/src/signals.cpp
+index 7c9d3a7..09f78ca 100644
+--- a/translator/core/src/signals.cpp
++++ b/translator/core/src/signals.cpp
+@@ -18,6 +18,52 @@
+ #include "zb/runtime_report.h"
+ #include "zb/syscalls.h"
+ 
++// long zb_interruptible_syscall(const uint32_t* interrupt_word, long nr, long a0, ..., long a5)
++// A host syscall that a guest signal cannot slip past. A signal that lands after the caller checked
++// for pending signals but before the kernel is entered would run its handler and then sleep anyway,
++// for as long as the syscall lasts. So the word is read right before the svc, and a handler that
++// interrupts the stretch between the two moves the pc to the EINTR exit (see leave_before_syscall).
++extern "C" {
++__attribute__((visibility("hidden"))) extern const char zb_interruptible_begin[];
++__attribute__((visibility("hidden"))) extern const char zb_interruptible_end[];
++__attribute__((visibility("hidden"))) extern const char zb_interruptible_cancel[];
++}
++__asm__(R"(
++    .text
++    .p2align 2
++    .hidden zb_interruptible_syscall
++    .hidden zb_interruptible_begin
++    .hidden zb_interruptible_end
++    .hidden zb_interruptible_cancel
++    .globl zb_interruptible_syscall
++    .globl zb_interruptible_begin
++    .globl zb_interruptible_end
++    .globl zb_interruptible_cancel
++    .type zb_interruptible_syscall, %function
++zb_interruptible_syscall:
++    .cfi_startproc
++    hint #34
++    mov x9, x0
++    mov x8, x1
++    mov x0, x2
++    mov x1, x3
++    mov x2, x4
++    mov x3, x5
++    mov x4, x6
++    mov x5, x7
++zb_interruptible_begin:
++    ldar w10, [x9]
++    cbnz w10, zb_interruptible_cancel
++    svc #0
++zb_interruptible_end:
++    ret
++zb_interruptible_cancel:
++    mov x0, #-4
++    ret
++    .cfi_endproc
++    .size zb_interruptible_syscall, . - zb_interruptible_syscall
++)");
++
+ namespace zb {
+ 
+ namespace {
+@@ -70,7 +116,19 @@ bool default_ignored(int sig) {
+     return sig == SIGCHLD || sig == SIGCONT || sig == SIGURG || sig == SIGWINCH;
+ }
+ 
+-void forward_host_signal(int sig, siginfo_t* info, void*) {
++// If the signal hit zb_interruptible_syscall before it entered the kernel, make it return EINTR
++// instead of going to sleep. After the svc the pc is at `end` and the kernel has done the same.
++void leave_before_syscall(void* context) {
++    if (context == nullptr) return;
++    auto& pc = static_cast<ucontext_t*>(context)->uc_mcontext.pc;
++    if (pc >= reinterpret_cast<std::uintptr_t>(zb_interruptible_begin) &&
++        pc < reinterpret_cast<std::uintptr_t>(zb_interruptible_end)) {
++        pc = reinterpret_cast<std::uintptr_t>(zb_interruptible_cancel);
++    }
++}
++
++void forward_host_signal(int sig, siginfo_t* info, void* context) {
++    leave_before_syscall(context);
+     g::siginfo32 guest{};
+     guest.si_signo = sig;
+     guest.si_code = info->si_code;
+@@ -146,7 +204,7 @@ int host_interrupt_signal() {
+     return sig;
+ }
+ 
+-void interrupt_handler(int) {}  // NOLINT: the empty body is the point
++void interrupt_handler(int, siginfo_t*, void* context) { leave_before_syscall(context); }
+ 
+ struct UnwindFrameLog {
+     int index;
+@@ -253,8 +311,8 @@ void Process::install_host_signal_forwarding() {
+ 
+     struct sigaction interrupt;
+     std::memset(&interrupt, 0, sizeof interrupt);
+-    interrupt.sa_handler = interrupt_handler;
+-    interrupt.sa_flags = 0;  // no SA_RESTART: the point is to end the syscall with EINTR
++    interrupt.sa_sigaction = interrupt_handler;
++    interrupt.sa_flags = SA_SIGINFO;  // no SA_RESTART: the point is to end the syscall with EINTR
+     sigemptyset(&interrupt.sa_mask);
+     sigaction(host_interrupt_signal(), &interrupt, nullptr);
+ }
 diff --git a/translator/core/src/syscalls.cpp b/translator/core/src/syscalls.cpp
-index bba730a..2b0a54a 100644
+index bba730a..29bc52e 100644
 --- a/translator/core/src/syscalls.cpp
 +++ b/translator/core/src/syscalls.cpp
-@@ -1536,6 +1536,16 @@ bool handle_syscall(Process& proc, GuestThread& thread) {
+@@ -52,6 +52,10 @@
+ #include "zb/process.h"
+ #include "zb/runtime_report.h"
+ 
++// signals.cpp
++extern "C" __attribute__((visibility("hidden"))) long zb_interruptible_syscall(
++    const std::uint32_t* interrupt_word, long nr, long a0, long a1, long a2, long a3, long a4, long a5);
++
+ namespace zb {
+ 
+ namespace {
+@@ -129,6 +133,32 @@ std::int32_t result_of(long host_ret) {
+     return host_ret == -1 ? -errno : static_cast<std::int32_t>(host_ret);
+ }
+ 
++// Every guest syscall that can wait goes through here. The Boehm collector of IL2CPP stops the
++// world by signalling each thread and waiting for all of them to answer, so one thread asleep in a
++// host poll or recv that the signal cannot reach freezes the whole game until that wait ends by
++// itself, which for a poll on an idle connection is never. Returns the result or -errno; -EINTR
++// only when the guest has a signal to take.
++template <typename... Args>
++std::int32_t blocking_syscall(Ctx& c, long nr, Args... args) {
++    long a[6] = {};
++    std::size_t i = 0;
++    ((a[i++] = (long)args), ...);  // NOLINT: pointers and ints both travel as registers
++    BlockingSection blocking(c.thread);
++    for (;;) {
++        c.thread.clear_interrupt_request();
++        if (has_deliverable_signal(c.thread)) return -EINTR;
++        const long res = zb_interruptible_syscall(c.thread.interrupt_word(), nr, a[0], a[1], a[2], a[3], a[4], a[5]);
++        // An interruption with nothing to deliver is ours, not the guest's: wait again.
++        if (res != -EINTR) return static_cast<std::int32_t>(res);
++    }
++}
++
++// A regular file never waits and its read never fails with EINTR, so it stays a plain call.
++bool may_block(int fd) {
++    struct stat st;
++    return ::fstat(fd, &st) == 0 && !S_ISREG(st.st_mode);
++}
++
+ // Which argument of `nr` is a path, or -1 when it takes none. A guest that cannot find a file is
+ // otherwise anonymous in the trace: -ENOENT with no name says nothing about what is missing.
+ int traced_path_argument(std::uint32_t nr) {
+@@ -310,6 +340,7 @@ std::int32_t sys_read_write(Ctx& c, bool is_write) {
+     if (len != 0 && buf == nullptr) return -EFAULT;
+     const int fd = static_cast<int>(c.a[0]);
+     if (is_write) mirror_guest_output(fd, buf, len);
++    if (may_block(fd)) return blocking_syscall(c, is_write ? SYS_write : SYS_read, fd, buf, static_cast<std::size_t>(len));
+     return result_of(is_write ? ::write(fd, buf, len) : ::read(fd, buf, len));
+ }
+ 
+@@ -337,6 +368,7 @@ std::int32_t sys_readv_writev(Ctx& c, bool is_write) {
+     if (is_write) {
+         for (const iovec& v : iov) mirror_guest_output(fd, static_cast<const std::uint8_t*>(v.iov_base), static_cast<std::uint32_t>(v.iov_len));
+     }
++    if (may_block(fd)) return blocking_syscall(c, is_write ? SYS_writev : SYS_readv, fd, iov.data(), static_cast<int>(count));
+     return result_of(is_write ? ::writev(fd, iov.data(), static_cast<int>(count)) : ::readv(fd, iov.data(), static_cast<int>(count)));
+ }
+ 
+@@ -383,7 +415,7 @@ std::int32_t sys_mmap2(Ctx& c) {
+                c.mem.range_free(addr, size)) {
+         at = addr;
+     } else {
+-        at = c.mem.find_free(size, c.proc.mmap_limit);
++        at = c.mem.find_free(size, c.proc.mmap_limit, (flags & MAP_ANONYMOUS) ? 0 : offset);
+         if (at == 0) return -ENOMEM;
+     }
+ 
+@@ -520,7 +552,7 @@ std::int32_t sys_madvise(Ctx& c) {
+     if (c.a[1] == 0) return 0;
+     const std::uint64_t size = page_round_up(c.a[1]);
+     if (!c.mem.accessible(addr, size, 0)) return -ENOMEM;
+-    return result_of(::madvise(c.mem.base() + addr, size, static_cast<int>(c.a[2])));
++    return c.mem.advise(addr, size, static_cast<int>(c.a[2]));
+ }
+ 
+ std::int32_t sys_rt_sigaction(Ctx& c) {
+@@ -657,20 +689,21 @@ std::int32_t sys_clock_nanosleep(Ctx& c, bool time64) {
+     timespec req;
+     timespec rem{};
+     if (!read_timespec(c.mem, c.a[2], time64, req)) return -EFAULT;
++    rem = req;
+     const clockid_t clk = static_cast<clockid_t>(static_cast<std::int32_t>(c.a[0]));
+-    const int rc = ::clock_nanosleep(clk, static_cast<int>(c.a[1]), &req, &rem);
+-    if (rc == EINTR && c.a[3] != 0) write_timespec(c.mem, c.a[3], time64, rem);
+-    return -rc;
++    const std::int32_t res = blocking_syscall(c, SYS_clock_nanosleep, clk, static_cast<int>(c.a[1]), &req, &rem);
++    if (res == -EINTR && c.a[3] != 0) write_timespec(c.mem, c.a[3], time64, rem);
++    return res;
+ }
+ 
+ std::int32_t sys_nanosleep(Ctx& c) {
+     timespec req;
+     timespec rem{};
+     if (!read_timespec(c.mem, c.a[0], false, req)) return -EFAULT;
+-    if (::nanosleep(&req, &rem) == 0) return 0;
+-    const int err = errno;
+-    if (err == EINTR && c.a[1] != 0) write_timespec(c.mem, c.a[1], false, rem);
+-    return -err;
++    rem = req;
++    const std::int32_t res = blocking_syscall(c, SYS_nanosleep, &req, &rem);
++    if (res == -EINTR && c.a[1] != 0) write_timespec(c.mem, c.a[1], false, rem);
++    return res;
+ }
+ 
+ std::int32_t sys_stat_common(Ctx& c, int rc, const struct stat& st, std::uint32_t out_addr) {
+@@ -791,17 +824,7 @@ std::int32_t sys_futex(Ctx& c, bool time64) {
+             if (!read_timespec(c.mem, c.a[3], time64, ts)) return -EFAULT;
+             tsp = &ts;
+         }
+-        BlockingSection blocking(c.thread);
+-        for (;;) {
+-            // Ordered against post_signal(): the flag above is set before this check, and a poster
+-            // sets the pending bit before it reads the flag, so a signal is never missed here.
+-            if (has_deliverable_signal(c.thread)) return -EINTR;
+-            const std::int32_t res = result_of(::syscall(SYS_futex, uaddr, op, c.a[2], tsp, nullptr, c.a[5]));
+-            if (res != -EINTR) return res;
+-            if (has_deliverable_signal(c.thread)) return -EINTR;
+-            // Interrupted by our own wakeup with nothing to deliver: wait again. A timed wait
+-            // restarts with its full timeout, as a restarted guest wait would.
+-        }
++        return blocking_syscall(c, SYS_futex, uaddr, op, c.a[2], tsp, nullptr, c.a[5]);
+     }
+     case FUTEX_WAKE:
+     case FUTEX_WAKE_BITSET:
+@@ -873,15 +896,21 @@ std::int32_t sys_poll(Ctx& c, bool ppoll, bool time64) {
+     if (nfds > 65536) return -EINVAL;
+     std::uint8_t* fds = c.mem.host_ptr(c.a[0], static_cast<std::uint64_t>(nfds) * sizeof(pollfd), kPageRead | kPageWrite);
+     if (nfds != 0 && fds == nullptr) return -EFAULT;
+-    if (!ppoll) return result_of(::poll(reinterpret_cast<pollfd*>(fds), nfds, static_cast<int>(c.a[2])));
+     timespec ts;
+     timespec* tsp = nullptr;
+-    if (c.a[2] != 0) {
++    if (!ppoll) {
++        // arm64 has no poll(): ppoll with the milliseconds as a timespec; negative waits forever.
++        const int ms = static_cast<int>(c.a[2]);
++        if (ms >= 0) {
++            ts = {ms / 1000, (ms % 1000) * 1000000L};
++            tsp = &ts;
++        }
++    } else if (c.a[2] != 0) {
+         if (!read_timespec(c.mem, c.a[2], time64, ts)) return -EFAULT;
+         tsp = &ts;
+     }
+     // The guest signal mask is emulated; a host mask would affect the wrong signals.
+-    return result_of(::ppoll(reinterpret_cast<pollfd*>(fds), nfds, tsp, nullptr));
++    return blocking_syscall(c, SYS_ppoll, fds, nfds, tsp, nullptr, 0L);
+ }
+ 
+ fd_set* guest_fd_set(GuestMemory& m, std::uint32_t addr, bool& fault) {
+@@ -910,9 +939,14 @@ std::int32_t sys_select(Ctx& c, bool pselect, bool time64) {
+             tv.tv_usec = t.tv_usec;
+             tvp = &tv;
+         }
+-        const int res = ::select(nfds, r, w, e, tvp);
+-        if (res < 0) return -errno;
++        timespec left;
++        if (tvp != nullptr) left = {tv.tv_sec + tv.tv_usec / 1000000, (tv.tv_usec % 1000000) * 1000L};
++        // The raw syscall counts the timeout down in place, as select() does.
++        const std::int32_t res = blocking_syscall(c, SYS_pselect6, nfds, r, w, e, tvp != nullptr ? &left : nullptr, nullptr);
++        if (res < 0) return res;
+         if (tvp != nullptr) {
++            tv.tv_sec = left.tv_sec;
++            tv.tv_usec = left.tv_nsec / 1000;
+             write_guest(c.mem, c.a[4], g::timeval32{static_cast<std::int32_t>(tv.tv_sec), static_cast<std::int32_t>(tv.tv_usec)});
+         }
+         return res;
+@@ -923,7 +957,7 @@ std::int32_t sys_select(Ctx& c, bool pselect, bool time64) {
+         if (!read_timespec(c.mem, c.a[4], time64, ts)) return -EFAULT;
+         tsp = &ts;
+     }
+-    return result_of(::pselect(nfds, r, w, e, tsp, nullptr));
++    return blocking_syscall(c, SYS_pselect6, nfds, r, w, e, tsp, nullptr);
+ }
+ 
+ std::int32_t sys_sockaddr_in(Ctx& c, long host_nr) {
+@@ -946,16 +980,16 @@ std::int32_t sys_sockaddr_out(Ctx& c, long host_nr, bool with_flags) {
+             if (capacity != 0 && addr == nullptr) return -EFAULT;
+         }
+     }
+-    if (with_flags) return result_of(::syscall(host_nr, static_cast<int>(c.a[0]), addr, len, static_cast<int>(c.a[3])));
+-    return result_of(::syscall(host_nr, static_cast<int>(c.a[0]), addr, len));
++    if (with_flags) return blocking_syscall(c, host_nr, static_cast<int>(c.a[0]), addr, len, static_cast<int>(c.a[3]));
++    return blocking_syscall(c, host_nr, static_cast<int>(c.a[0]), addr, len);
+ }
+ 
+ std::int32_t sys_sendto(Ctx& c, std::uint32_t dest, std::uint32_t dest_len) {
+     std::uint8_t* buf = c.mem.host_ptr(c.a[1], c.a[2], kPageRead);
+     std::uint8_t* to = dest != 0 ? c.mem.host_ptr(dest, dest_len, kPageRead) : nullptr;
+     if ((c.a[2] != 0 && buf == nullptr) || (dest != 0 && to == nullptr)) return -EFAULT;
+-    return result_of(::syscall(SYS_sendto, static_cast<int>(c.a[0]), buf, c.a[2], static_cast<int>(c.a[3]), to,
+-                               dest != 0 ? dest_len : 0));
++    return blocking_syscall(c, SYS_sendto, static_cast<int>(c.a[0]), buf, static_cast<std::size_t>(c.a[2]),
++                            static_cast<int>(c.a[3]), to, dest != 0 ? dest_len : 0u);
+ }
+ 
+ std::int32_t sys_recvfrom(Ctx& c, std::uint32_t src, std::uint32_t src_len_addr) {
+@@ -973,7 +1007,8 @@ std::int32_t sys_recvfrom(Ctx& c, std::uint32_t src, std::uint32_t src_len_addr)
+             if (capacity != 0 && from == nullptr) return -EFAULT;
+         }
+     }
+-    return result_of(::syscall(SYS_recvfrom, static_cast<int>(c.a[0]), buf, c.a[2], static_cast<int>(c.a[3]), from, from_len));
++    return blocking_syscall(c, SYS_recvfrom, static_cast<int>(c.a[0]), buf, static_cast<std::size_t>(c.a[2]),
++                            static_cast<int>(c.a[3]), from, from_len);
+ }
+ 
+ // SO_RCVTIMEO/SO_SNDTIMEO with the old option numbers take a native-width struct timeval.
+@@ -1099,7 +1134,7 @@ std::int32_t sys_sendmsg(Ctx& c) {
+         hm.msg.msg_control = hm.control.data();
+         hm.msg.msg_controllen = hm.control.size();
+     }
+-    return result_of(::sendmsg(static_cast<int>(c.a[0]), &hm.msg, static_cast<int>(c.a[2])));
++    return blocking_syscall(c, SYS_sendmsg, static_cast<int>(c.a[0]), &hm.msg, static_cast<int>(c.a[2]));
+ }
+ 
+ std::int32_t sys_recvmsg(Ctx& c) {
+@@ -1115,8 +1150,8 @@ std::int32_t sys_recvmsg(Ctx& c) {
+         hm.msg.msg_control = hm.control.data();
+         hm.msg.msg_controllen = hm.control.size();
+     }
+-    const ssize_t n = ::recvmsg(static_cast<int>(c.a[0]), &hm.msg, static_cast<int>(c.a[2]));
+-    if (n < 0) return -errno;
++    const std::int32_t n = blocking_syscall(c, SYS_recvmsg, static_cast<int>(c.a[0]), &hm.msg, static_cast<int>(c.a[2]));
++    if (n < 0) return n;
+     int flags = hm.msg.msg_flags;
+     gm.msg_controllen = guest_control != nullptr ? control_to_guest(hm.msg, guest_control, gm.msg_controllen, flags) : 0;
+     gm.msg_namelen = static_cast<std::uint32_t>(hm.msg.msg_namelen);
+@@ -1131,8 +1166,7 @@ std::int32_t sys_epoll_wait(Ctx& c) {
+     std::uint8_t* events = c.mem.host_ptr(c.a[1], static_cast<std::uint64_t>(max_events) * sizeof(epoll_event), kPageWrite);
+     if (events == nullptr) return -EFAULT;
+     // epoll_pwait's guest signal mask is ignored: guest masks are emulated.
+-    return result_of(::epoll_pwait(static_cast<int>(c.a[0]), reinterpret_cast<epoll_event*>(events), max_events,
+-                                   static_cast<int>(c.a[3]), nullptr));
++    return blocking_syscall(c, SYS_epoll_pwait, static_cast<int>(c.a[0]), events, max_events, static_cast<int>(c.a[3]), nullptr, 0L);
+ }
+ 
+ bool read_itimerval(GuestMemory& m, std::uint32_t addr, itimerval& out) {
+@@ -1446,7 +1480,11 @@ bool handle_syscall(Process& proc, GuestThread& thread) {
+         res = sys_madvise(c);
+         break;
+     }
+-    case NR_mremap: res = sys_mremap(c); break;
++    case NR_mremap: {
++        std::lock_guard<std::mutex> lock(proc.mm_mutex());
++        res = sys_mremap(c);
++        break;
++    }
+ 
+     case NR_ARM_set_tls:
+         thread.set_tls(c.a[0]);
+@@ -1536,8 +1574,30 @@ bool handle_syscall(Process& proc, GuestThread& thread) {
          break;
      case NR_connect: {
          std::uint8_t* addr = c.mem.host_ptr(c.a[1], c.a[2], kPageRead);
@@ -962,7 +1988,1665 @@ index bba730a..2b0a54a 100644
 +            local[2] = 18080 >> 8; local[3] = 18080 & 0xff;
 +            local[4] = 127; local[5] = 0; local[6] = 0; local[7] = 1;
 +            addr = local;
++        } else if (addr && c.a[2] >= 28 && c.a[2] <= sizeof local && addr[0] == 10 /*AF_INET6*/ && addr[1] == 0 &&
++                   addr[2] == 0 && addr[3] == 80) {
++            // Mono opens dual-stack IPv6 sockets: the name lookup answered 127.0.0.1, so the peer is
++            // ::ffff:127.0.0.1 -- same relay, same port rewrite, address kept (still v4-mapped).
++            bool mapped = true;
++            for (int i = 8; i < 18; ++i) if (addr[i] != 0) mapped = false;
++            if (mapped && addr[18] == 0xff && addr[19] == 0xff && addr[20] == 127 && addr[21] == 0 &&
++                addr[22] == 0 && addr[23] == 1) {
++                std::memcpy(local, addr, c.a[2]);
++                local[2] = 18080 >> 8; local[3] = 18080 & 0xff;
++                addr = local;
++            }
 +        }
          res = (c.a[2] != 0 && !addr) ? -EFAULT
-                                      : result_of(::syscall(SYS_connect, static_cast<int>(c.a[0]), addr, c.a[2]));
+-                                     : result_of(::syscall(SYS_connect, static_cast<int>(c.a[0]), addr, c.a[2]));
++                                     : blocking_syscall(c, SYS_connect, static_cast<int>(c.a[0]), addr, c.a[2]);
          break;
+     }
+     case NR_rt_tgsigqueueinfo: {
+@@ -1639,7 +1699,7 @@ bool handle_syscall(Process& proc, GuestThread& thread) {
+         } else if (!c.mem.accessible(c.a[0], size, 0)) {
+             res = -ENOMEM;
+         } else {
+-            res = result_of(::msync(c.mem.base() + c.a[0], size, static_cast<int>(c.a[2])));
++            res = c.mem.sync(c.a[0], size, static_cast<int>(c.a[2]));
+         }
+         break;
+     }
+diff --git a/translator/tests/atomics/exclusive_stress.cpp b/translator/tests/atomics/exclusive_stress.cpp
+new file mode 100644
+index 0000000..bbf0ccd
+--- /dev/null
++++ b/translator/tests/atomics/exclusive_stress.cpp
+@@ -0,0 +1,58 @@
++#include <dynarmic/interface/A32/a32.h>
++#include <dynarmic/interface/A32/config.h>
++#include <dynarmic/interface/exclusive_monitor.h>
++#include <sys/mman.h>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstring>
++#include <thread>
++#include <vector>
++using namespace Dynarmic; typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64;
++u8* mem; bool ro=false;
++struct Env : A32::UserCallbacks {
++  A32::Jit* jit; int slow = 0, faults = 0;
++  bool ok(u32 a){ if (a < 0x100000) return true; faults++; jit->HaltExecution(HaltReason::MemoryAbort); return false; }
++  template<class T> T r(u32 a){ slow++; T v{}; if (ok(a)) memcpy(&v, mem+a, sizeof v); return v; }
++  template<class T> void w(u32 a, T v){ slow++; if (ok(a)) memcpy(mem+a,&v,sizeof v); }
++  template<class T> bool x(u32 a, T v, T e){ slow++; if (ro && a>>12==0xf0) { faults++; jit->HaltExecution(HaltReason::MemoryAbort); return false; } return ok(a) && __atomic_compare_exchange_n((T*)(mem+a), &e, v, false, 5, 0); }
++  u8 MemoryRead8(u32 a) override {return r<u8>(a);} u16 MemoryRead16(u32 a) override {return r<u16>(a);} u32 MemoryRead32(u32 a) override {return r<u32>(a);} u64 MemoryRead64(u32 a) override {return r<u64>(a);}
++  void MemoryWrite8(u32 a,u8 v) override {w(a,v);} void MemoryWrite16(u32 a,u16 v) override {w(a,v);} void MemoryWrite32(u32 a,u32 v) override {w(a,v);} void MemoryWrite64(u32 a,u64 v) override {w(a,v);}
++  bool MemoryWriteExclusive8(u32 a,u8 v,u8 e) override {return x(a,v,e);} bool MemoryWriteExclusive16(u32 a,u16 v,u16 e) override {return x(a,v,e);} bool MemoryWriteExclusive32(u32 a,u32 v,u32 e) override {return x(a,v,e);} bool MemoryWriteExclusive64(u32 a,u64 v,u64 e) override {return x(a,v,e);}
++  void InterpreterFallback(u32,size_t) override { abort(); } void CallSVC(u32) override { jit->HaltExecution(HaltReason::UserDefined1); }
++  void ExceptionRaised(u32 pc, A32::Exception e) override { printf("exc pc %x %d\n", pc,(int)e); abort(); } void AddTicks(u64) override {} u64 GetTicksRemaining() override { return 1; }
++};
++struct G { Env env; std::unique_ptr<A32::Jit> jit;
++  G(ExclusiveMonitor* m, int id, bool fast){ A32::UserConfig c; c.callbacks=&env; c.global_monitor=m; c.processor_id=id; c.arch_version=A32::ArchVersion::v8; c.fastmem_pointer=(uintptr_t)mem; c.fastmem_exclusive_access=fast; c.enable_cycle_counting=false; c.code_cache_size=8<<20; c.check_halt_on_memory_access=true; jit=std::make_unique<A32::Jit>(c); env.jit=jit.get(); }
++  void run(u32 pc,std::initializer_list<u32> regs){ int i=0; for(u32 v:regs) jit->Regs()[i++]=v; jit->Regs()[15]=pc; jit->SetCpsr(0x10); jit->ClearHalt(HaltReason::UserDefined1); jit->ClearHalt(HaltReason::MemoryAbort); jit->Run(); } };
++int main(){
++  setvbuf(stdout,0,_IONBF,0);
++  mem=(u8*)mmap(0,1ull<<32,PROT_NONE,MAP_PRIVATE|MAP_ANON|MAP_NORESERVE,-1,0); mprotect(mem,0x100000,3);
++  // r0=addr r1=count ; loop: ldrex* / add / strex* / retry
++  struct P{const char*n;u32 ld,st;int size;} ps[]={{"32",0xE1902F9F,0xE1803F92,4},{"16",0xE1F02F9F,0xE1E03F92,2},{"8",0xE1D02F9F,0xE1C03F92,1}};
++  ExclusiveMonitor mon(16); int bad=0;
++  for(int p=0;p<3;p++){ u32 c[]={ps[p].ld,0xE2822001,ps[p].st,0xE3530000,0x1AFFFFFA,0xE2511001,0x1AFFFFF8,0xEF000000}; memcpy(mem+0x1000+p*0x100,c,sizeof c);} 
++  // 64: ldrexd r4,r5,[r0]; adds r4,#1; adc r5,#0; strexd r3,r4,r5,[r0]; cmp r3,#0; bne; subs r1; bne; svc
++  u32 c64[]={0xE1B04F9F,0xE2944001,0xE2A55000,0xE1A03F94,0xE3530000,0x1AFFFFF9,0xE2511001,0x1AFFFFF7,0xEF000000}; memcpy(mem+0x1300,c64,sizeof c64);
++  // lock-free list with no tag (needs real LL/SC: compare-only would corrupt it).
++  // pop: ldrex r2,[r0]; cmp r2,#0; beq pop; ldr r4,[r2]; strex r3,r4,[r0]; cmp r3,#0; bne pop
++  //      ldr r5,[r2,#4]; cmp r5,#0; bne bad ; mov r5,#1; str r5,[r2,#4]   (owned)
++  //      mov r5,#0; str r5,[r2,#4]
++  // push: ldrex r4,[r0]; str r4,[r2]; -- store between, so: dmb; strex r3,r2,[r0]; cmp; bne push ; subs r1; bne pop; svc ; bad: mov r8,#1; svc
++  u32 cl[]={0xE1902F9F,0xE3520000,0x0AFFFFFC,0xE5924000,0xE1803F94,0xE3530000,0x1AFFFFF8,
++            0xE5925004,0xE3550000,0x1A00000C,0xE3A05001,0xE5825004,0xE3A05000,0xE5825004,
++            0xE1904F9F,0xE5824000,0xE1803F92,0xE3530000,0x1AFFFFFA,0xE2511001,0x1AFFFFEA,0xEF000000,0xEF000000,0xE3A08001,0xEF000000};
++  memcpy(mem+0x1400,cl,sizeof cl);
++  for(bool fast:{false,true}) {
++    const int N=4; const u32 K=300000;
++    for(int p=0;p<4;p++){ memset(mem+0x8000,0,64); std::vector<std::thread> t; std::atomic<int> slow{0}; auto a=std::chrono::steady_clock::now();
++      for(int i=0;i<N;i++) t.emplace_back([&,i]{ G g(&mon,i,fast); g.run(0x1000+p*0x100,{0x8000,K}); slow+=g.env.slow; }); for(auto&x:t)x.join();
++      double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-a).count(); u64 v=0; memcpy(&v,mem+0x8000,p==3?8:ps[p].size); u64 want=(u64)N*K; if(p==1)want&=0xffff; if(p==2)want&=0xff; bad+=v!=want;
++      printf("%s inline=%d %s  %.0f ms  host calls %d\n",p==3?"64":ps[p].n,fast,v==want?"OK":"LOST UPDATES",ms,slow.load()); }
++    { G g(&mon,0,fast); memset(mem+0x8000,0,64); auto a=std::chrono::steady_clock::now(); g.run(0x1300,{0x8000,2000000}); printf("64 alone inline=%d %.1f ns each\n",fast,std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-a).count()/2e6); }
++    { for(int n=0;n<6;n++){ u32 next=n<5?0x9000+(n+1)*64:0, z=0; memcpy(mem+0x9000+n*64,&next,4); memcpy(mem+0x9004+n*64,&z,4);} u32 h=0x9000; memcpy(mem+0x8800,&h,4); std::vector<std::thread> t; std::atomic<int> b{0};
++      for(int i=0;i<N;i++) t.emplace_back([&,i]{ G g(&mon,i,fast); g.run(0x1400,{0x8800,K}); b+=g.jit->Regs()[8]==1; }); for(auto&x:t)x.join(); int n=0; u32 q; memcpy(&q,mem+0x8800,4); while(q&&n<99){n++; memcpy(&q,mem+q,4);} bad+=b||n!=6; printf("list inline=%d %s (%d of 6 nodes, %d double owners)\n",fast,b||n!=6?"CORRUPT":"OK",n,b.load()); }
++    { G g(&mon,5,fast); g.run(0x1000,{0x200000,1}); int f1=g.env.faults; mprotect(mem+0xf0000,0x1000,PROT_READ); ro=true; G h(&mon,6,fast); h.run(0x1000,{0xf0000,1}); printf("fault inline=%d unmapped %d, read-only went to host %d\n",fast,f1,h.env.faults); mprotect(mem+0xf0000,0x1000,3); ro=false; bad+=h.env.faults==0; bad+=f1==0; memset(mem+0x8000,0,64); G k(&mon,7,fast); k.run(0x1000,{0xf0000,5}); u32 v; memcpy(&v,mem+0xf0000,4); bad+=v<5; printf("stripe usable after fault: %s\n",v>=5?"OK":"NO"); }
++  }
++  puts(bad?"FAILED":"ALL OK"); return bad;
++}
+diff --git a/translator/tests/host/CMakeLists.txt b/translator/tests/host/CMakeLists.txt
+index f822d6f..1cc5a38 100644
+--- a/translator/tests/host/CMakeLists.txt
++++ b/translator/tests/host/CMakeLists.txt
+@@ -5,6 +5,7 @@ set(ZB_HOST_TESTS
+     elf_fixups_test
+     elf_symbols_test
+     guest_memory_test
++    guest_memory_pages_test
+     hang_watchdog_test
+     host_looper_test
+     gles_client_arrays_test
+diff --git a/translator/tests/host/guest_memory_pages_test.cpp b/translator/tests/host/guest_memory_pages_test.cpp
+new file mode 100644
+index 0000000..1db2551
+--- /dev/null
++++ b/translator/tests/host/guest_memory_pages_test.cpp
+@@ -0,0 +1,127 @@
++// Random mmap/mprotect/munmap/madvise traffic at 4 KiB granularity, checked against a byte model.
++// Meant for hosts with pages above 4 KiB (16 KiB arm64), where GuestMemory has to emulate it.
++#include <sys/mman.h>
++#include <unistd.h>
++
++#include <cstdlib>
++#include <cstring>
++#include <random>
++#include <vector>
++
++#include "check.h"
++#include "zb/guest_memory.h"
++
++int main() {
++    using namespace zb;
++    constexpr std::uint32_t kBase = 0x40000000, kPages = 96, kSize = kPages * kPageSize;
++    constexpr std::uint32_t kFilePages = 40, kFileSize = kFilePages * kPageSize - 1500;
++    std::vector<std::uint8_t> content(kFileSize);
++    std::mt19937 rng(7);
++    for (auto& b : content) b = static_cast<std::uint8_t>(rng());
++    char path[] = "gmpXXXXXX";
++    const int fd = ::mkstemp(path);
++    ::unlink(path);
++    CHECK(::write(fd, content.data(), content.size()) == static_cast<ssize_t>(content.size()));
++
++    GuestMemory m;
++    CHECK(m.ok());
++    enum Kind : std::uint8_t { None, Anon, File };
++    std::vector<std::uint8_t> model(kSize, 0), kind(kPages, None);
++    std::vector<int> prot(kPages, 0);
++    std::vector<bool> past(kPages, false);  // beyond the end of the file: contents undefined
++    const auto verify = [&] {
++        for (std::uint32_t p = 0; p < kPages; ++p) {
++            const std::uint32_t at = kBase + p * kPageSize;
++            CHECK(m.accessible(at, kPageSize, 0) == (kind[p] != None));
++            CHECK(m.accessible(at, 1, kPageRead) == (kind[p] != None && (prot[p] & PROT_READ)));
++            CHECK(m.accessible(at, 1, kPageWrite) == (kind[p] != None && (prot[p] & PROT_WRITE)));
++            if (kind[p] != None && (prot[p] & PROT_READ) && !past[p]) {
++                CHECK(std::memcmp(m.base() + at, &model[p * kPageSize], kPageSize) == 0);
++            }
++        }
++    };
++    for (int step = 0; step < 20000; ++step) {
++        const std::uint32_t first = rng() % kPages;
++        const std::uint32_t count = 1 + rng() % std::min<std::uint32_t>(kPages - first, rng() % 3 ? 6 : 40);
++        const std::uint32_t at = kBase + first * kPageSize, len = count * kPageSize;
++        const int choices[] = {PROT_NONE, PROT_READ, PROT_READ | PROT_WRITE, PROT_READ | PROT_WRITE, PROT_READ | PROT_EXEC};
++        const int pr = choices[rng() % 5];
++        bool mapped = true;
++        for (std::uint32_t p = first; p < first + count; ++p) mapped = mapped && kind[p] != None;
++        switch (rng() % 7) {
++        case 0:
++            CHECK(m.map_anon(at, len, pr));
++            std::memset(&model[first * kPageSize], 0, len);
++            for (std::uint32_t p = first; p < first + count; ++p) kind[p] = Anon, prot[p] = pr, past[p] = false;
++            break;
++        case 1: {
++            const std::uint32_t off = rng() % 2 ? rng() % kFilePages : (first + 4 * (rng() % 8)) % kFilePages;
++            const bool shared = rng() % 3 == 0 && !(pr & PROT_WRITE);
++            CHECK(m.map_file(at, len, pr, shared ? MAP_SHARED : MAP_PRIVATE, fd, off * kPageSize));
++            for (std::uint32_t p = first; p < first + count; ++p) {
++                const std::uint32_t src = (off + p - first) * kPageSize;
++                std::memset(&model[p * kPageSize], 0, kPageSize);
++                past[p] = src >= kFileSize;
++                if (!past[p]) std::memcpy(&model[p * kPageSize], &content[src], std::min(kPageSize, kFileSize - src));
++                // (a write right to a shared mapping would reach the file: keep those read-only here)
++                kind[p] = shared ? None + 3 : File, prot[p] = pr;
++            }
++            break;
++        }
++        case 2:
++            CHECK(m.unmap(at, len));
++            for (std::uint32_t p = first; p < first + count; ++p) kind[p] = None, prot[p] = 0, past[p] = false;
++            break;
++        case 3: {
++            bool shared = false;
++            for (std::uint32_t p = first; p < first + count; ++p) shared = shared || kind[p] == 3;
++            if (shared && (pr & PROT_WRITE)) break;
++            CHECK(m.protect(at, len, pr) == mapped);
++            if (mapped) for (std::uint32_t p = first; p < first + count; ++p) prot[p] = pr;
++            break;
++        }
++        case 4: {
++            bool anon = true;
++            for (std::uint32_t p = first; p < first + count; ++p) anon = anon && kind[p] == Anon;
++            if (!anon) break;
++            CHECK(m.advise(at, len, MADV_DONTNEED) == 0);
++#if !defined(__linux__)  // macOS keeps the contents of whole pages: do what Linux would have done
++            for (std::uint32_t p = first; p < first + count; ++p) {
++                const std::uint8_t zero[kPageSize] = {};
++                CHECK(m.write_protected(kBase + p * kPageSize, zero, kPageSize));
++            }
++#endif
++            std::memset(&model[first * kPageSize], 0, len);
++            break;
++        }
++        case 5: {
++            if (!mapped || past[first]) break;
++            std::uint8_t bytes[8];
++            for (auto& b : bytes) b = static_cast<std::uint8_t>(rng());
++            const std::uint32_t in = rng() % (kPageSize - 8);
++            CHECK(m.write_protected(at + in, bytes, 8));
++            std::memcpy(&model[first * kPageSize + in], bytes, 8);
++            break;
++        }
++        case 6:
++            for (std::uint32_t p = first; p < first + count; ++p) {
++                if (kind[p] == None || !(prot[p] & PROT_WRITE) || past[p]) continue;
++                const std::uint32_t in = p * kPageSize + rng() % kPageSize;
++                m.base()[kBase + in] = model[in] = static_cast<std::uint8_t>(rng());
++            }
++            break;
++        }
++        verify();
++    }
++    // Nothing may have reached the file.
++    std::vector<std::uint8_t> now(kFileSize);
++    CHECK(::pread(fd, now.data(), now.size(), 0) == static_cast<ssize_t>(now.size()));
++    std::printf("file intact: %d\n", now == content);
++
++    const std::uint32_t f = m.find_free(3 * kPageSize, 0x30000000, 5 * kPageSize);
++    const std::uint32_t host = static_cast<std::uint32_t>(::sysconf(_SC_PAGESIZE));
++    CHECK(f != 0 && (f & (host - 1)) == ((5 * kPageSize) & (host - 1)));
++    CHECK(now == content);
++    std::puts("guest_memory_pages_test PASS");
++    return 0;
++}
+diff --git a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
+index 673dba0..d38503e 100644
+--- a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -308,7 +308,7 @@ void A32AddressSpace::EmitPrelude() {
+ 
+     prelude_info.return_to_dispatcher = code.xptr<void*>();
+     {
+-        oaknut::Label l_this, l_addr;
++        oaknut::Label l_this, l_addr, l_table, slow;
+ 
+         code.LDAR(Wscratch0, Xhalt);
+         code.CBNZ(Wscratch0, return_from_run_code);
+@@ -318,17 +318,41 @@ void A32AddressSpace::EmitPrelude() {
+             code.B(LE, return_from_run_code);
+         }
+ 
++        // The blocks indirect jumps went to lately, without leaving translated code.
++        static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
++        code.LDUR(X0, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
++        code.LDR(X2, l_table);
++        code.UBFX(X1, X0, 1, fast_dispatch_bits);
++        code.ADD(X2, X2, X1, LSL, 4);
++        code.LDP(X1, X2, X2);
++        code.CMP(X1, X0);
++        code.B(NE, slow);
++        code.BR(X2);
++
++        code.l(slow);
+         code.LDR(X0, l_this);
+         code.MOV(X1, Xstate);
++        code.MOV(X2, SP);
+         code.LDR(Xscratch0, l_addr);
+         code.BLR(Xscratch0);
+         code.BR(X0);
+ 
+-        const auto fn = [](A32AddressSpace& self, A32JitState& context) -> CodePtr {
+-            return self.GetOrEmit(context.GetLocationDescriptor());
++        const auto fn = [](A32AddressSpace& self, A32JitState& context, StackLayout& stack) -> CodePtr {
++            const u64 generation = self.cache_generation;
++            const CodePtr entry = self.GetOrEmit(context.GetLocationDescriptor());
++            if (self.cache_generation != generation) {
++                // The cache filled up and was cleared under a running guest: the return stack buffer
++                // of this run still points at the old blocks, whose memory is being reused.
++                for (auto& item : stack.rsb) {
++                    item.code_ptr = mcl::bit_cast<u64>(self.prelude_info.return_to_dispatcher);
++                }
++            }
++            return entry;
+         };
+ 
+         code.align(8);
++        code.l(l_table);
++        code.dx(mcl::bit_cast<u64>(fast_dispatch.get()));
+         code.l(l_this);
+         code.dx(mcl::bit_cast<u64>(this));
+         code.l(l_addr);
+@@ -409,6 +433,8 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
+         .state_nzcv_offset = offsetof(A32JitState, cpsr_nzcv),
+         .state_fpsr_offset = offsetof(A32JitState, fpsr),
+         .state_exclusive_state_offset = offsetof(A32JitState, exclusive_state),
++        .exclusive_reservation = conf.fastmem_exclusive_access && conf.global_monitor ? conf.global_monitor->ReservationPointer(conf.processor_id) : 0,
++        .exclusive_stripes = conf.fastmem_exclusive_access && conf.global_monitor ? conf.global_monitor->StripesPointer() : 0,
+ 
+         .coprocessors = conf.coprocessors,
+ 
+diff --git a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/address_space.cpp b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+index 2c7ae77..edd6b12 100644
+--- a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
++++ b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <cstdio>
++#include <cstring>
+ 
+ #include <mcl/bit_cast.hpp>
+ 
+@@ -24,9 +25,13 @@ AddressSpace::AddressSpace(size_t code_cache_size)
+         : code_cache_size(code_cache_size)
+         , mem(code_cache_size)
+         , code(mem.ptr(), mem.ptr())
++        , fast_dispatch(static_cast<FastDispatchEntry*>(std::calloc(size_t{1} << fast_dispatch_bits, sizeof(FastDispatchEntry))))
+         , fastmem_manager(exception_handler) {
+     ASSERT_MSG(code_cache_size <= 128 * 1024 * 1024, "code_cache_size > 128 MiB not currently supported");
+ 
++    ASSERT(fast_dispatch);
++    ClearFastDispatch();
++
+     exception_handler.Register(mem, code_cache_size);
+     exception_handler.SetFastmemCallback([this](u64 host_pc) {
+         return FastmemCallback(host_pc);
+@@ -35,6 +40,11 @@ AddressSpace::AddressSpace(size_t code_cache_size)
+ 
+ AddressSpace::~AddressSpace() = default;
+ 
++void AddressSpace::ClearFastDispatch() {
++    std::memset(fast_dispatch.get(), 0, sizeof(FastDispatchEntry) << fast_dispatch_bits);
++    fast_dispatch[0].descriptor = ~u64{0};  // an empty slot 0 would match a jump to address 0
++}
++
+ CodePtr AddressSpace::Get(IR::LocationDescriptor descriptor) {
+     if (const auto iter = block_entries.find(descriptor); iter != block_entries.end()) {
+         return iter->second;
+@@ -61,13 +71,19 @@ CodePtr AddressSpace::ReverseGetEntryPoint(CodePtr host_pc) {
+ }
+ 
+ CodePtr AddressSpace::GetOrEmit(IR::LocationDescriptor descriptor) {
+-    if (CodePtr block_entry = Get(descriptor)) {
+-        return block_entry;
++    // Also asked on every return from the host (syscalls, GL calls): the table first.
++    FastDispatchEntry& fast = FastDispatchFor(descriptor.Value());
++    if (fast.descriptor == descriptor.Value() && fast.entry_point) {
++        return fast.entry_point;
+     }
+ 
+-    IR::Block ir_block = GenerateIR(descriptor);
+-    const EmittedBlockInfo block_info = Emit(std::move(ir_block));
+-    return block_info.entry_point;
++    CodePtr block_entry = Get(descriptor);
++    if (!block_entry) {
++        IR::Block ir_block = GenerateIR(descriptor);
++        block_entry = Emit(std::move(ir_block)).entry_point;
++    }
++    fast = {descriptor.Value(), block_entry};
++    return block_entry;
+ }
+ 
+ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>& descriptors) {
+@@ -82,6 +98,9 @@ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescri
+         // Unlink before removal because InvalidateBasicBlocks can be called within a fastmem callback,
+         // and the currently executing block may have references to itself which need to be unlinked.
+         RelinkForDescriptor(descriptor, nullptr);
++        if (FastDispatchEntry& fast = FastDispatchFor(descriptor.Value()); fast.descriptor == descriptor.Value()) {
++            fast = {~u64{0}, nullptr};
++        }
+ 
+         block_entries.erase(iter);
+     }
+@@ -90,6 +109,8 @@ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescri
+ }
+ 
+ void AddressSpace::ClearCache() {
++    ++cache_generation;
++    ClearFastDispatch();
+     block_entries.clear();
+     reverse_block_entries.clear();
+     block_infos.clear();
+diff --git a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/address_space.h b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/address_space.h
+index 835566b..06c52ee 100644
+--- a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/address_space.h
++++ b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/address_space.h
+@@ -5,7 +5,9 @@
+ 
+ #pragma once
+ 
++#include <cstdlib>
+ #include <map>
++#include <memory>
+ #include <optional>
+ 
+ #include <mcl/stdint.hpp>
+@@ -80,6 +82,23 @@ protected:
+     tsl::robin_map<CodePtr, EmittedBlockInfo> block_infos;
+     tsl::robin_map<IR::LocationDescriptor, tsl::robin_set<CodePtr>> block_references;
+ 
++    // Direct-mapped: location descriptor -> entry point of its current block, read by the dispatcher
++    // in translated code. Zeroed memory is empty (see ClearFastDispatch for descriptor 0).
++    struct FastDispatchEntry {
++        u64 descriptor;
++        CodePtr entry_point;
++    };
++    static_assert(sizeof(FastDispatchEntry) == 16);
++    static constexpr size_t fast_dispatch_bits = 12;
++    struct FreeDeleter {
++        void operator()(void* p) const { std::free(p); }
++    };
++    std::unique_ptr<FastDispatchEntry[], FreeDeleter> fast_dispatch;
++    FastDispatchEntry& FastDispatchFor(u64 descriptor) {
++        return fast_dispatch[(descriptor >> 1) & ((size_t{1} << fast_dispatch_bits) - 1)];
++    }
++    void ClearFastDispatch();
++
+     ExceptionHandler exception_handler;
+     FastmemManager fastmem_manager;
+ 
+@@ -133,6 +152,9 @@ protected:
+         void* add_ticks;
+         void* get_ticks_remaining;
+     } prelude_info;
++
++    // Counts ClearCache calls, so a dispatcher can tell that the code its caller remembers is gone.
++    u64 cache_generation = 0;
+ };
+ 
+ }  // namespace Dynarmic::Backend::Arm64
+diff --git a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64.h b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64.h
+index 58ccb0e..3d8c37f 100644
+--- a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64.h
++++ b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64.h
+@@ -156,6 +156,11 @@ struct EmitConfig {
+     size_t state_fpsr_offset;
+     size_t state_exclusive_state_offset;
+ 
++    // ExclusiveMonitor::ReservationPointer / StripesPointer: exclusive accesses go through fastmem,
++    // inline. 0: through the callbacks.
++    u64 exclusive_reservation = 0;
++    u64 exclusive_stripes = 0;
++
+     // A32 specific
+     std::array<std::shared_ptr<A32::Coprocessor>, 16> coprocessors{};
+ 
+diff --git a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64_memory.cpp b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
+index 339e2c5..cf4fd5f 100644
+--- a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
++++ b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
+@@ -8,6 +8,10 @@
+ #include <optional>
+ #include <utility>
+ 
++#if defined(__linux__)
++#    include <sys/auxv.h>
++#endif
++
+ #include <mcl/bit_cast.hpp>
+ #include <oaknut/oaknut.hpp>
+ 
+@@ -17,6 +21,7 @@
+ #include "dynarmic/backend/arm64/fastmem.h"
+ #include "dynarmic/backend/arm64/fpsr_manager.h"
+ #include "dynarmic/backend/arm64/reg_alloc.h"
++#include "dynarmic/interface/exclusive_monitor.h"
+ #include "dynarmic/ir/acc_type.h"
+ #include "dynarmic/ir/basic_block.h"
+ #include "dynarmic/ir/microinstruction.h"
+@@ -625,6 +630,238 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
+     code.l(*end);
+ }
+ 
++// Which of the two ways an exclusive access is emitted.
++std::optional<DoNotFastmemMarker> ShouldFastmemExclusive(EmitContext& ctx, IR::Inst* inst) {
++    if (ctx.conf.exclusive_reservation == 0 || !ShouldExt32(ctx)) {
++        return std::nullopt;
++    }
++    return ShouldFastmem(ctx, inst);
++}
++
++// Xstripe = the version counter that guards the address
++void EmitStripePointer(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xstripe, oaknut::XReg Xaddr, oaknut::XReg Xtemp) {
++    code.MOV(Xstripe, ctx.conf.exclusive_stripes);
++    code.UBFX(Xtemp, Xaddr, 3, ExclusiveMonitor::STRIPE_COUNT_LOG2);
++    code.ADD(Xstripe, Xstripe, Xtemp, oaknut::AddSubShift::LSL, ExclusiveMonitor::STRIPE_SIZE_LOG2);
++}
++
++void EmitFastmemPatch(EmitContext& ctx, DoNotFastmemMarker marker, CodePtr location, CodePtr resume) {
++    ctx.ebi.fastmem_patch_info.emplace(
++        location - ctx.ebi.entry_point,
++        FastmemPatchInfo{
++            .marker = marker,
++            .fc = FakeCall{
++                .call_pc = mcl::bit_cast<u64>(resume),
++            },
++            .recompile = ctx.conf.recompile_on_fastmem_failure,
++        });
++}
++
++// ExclusiveMonitor::ReadAndMark, inline.
++template<size_t bitsize>
++void FastmemEmitExclusiveReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, DoNotFastmemMarker marker) {
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    auto Xaddr = ctx.reg_alloc.ReadX(args[1]);
++    auto Rvalue = ctx.reg_alloc.WriteReg<std::max<std::size_t>(bitsize, 32)>(inst);
++    const bool ordered = IsOrdered(args[2].GetImmediateAccType());
++    ctx.fpsr.Spill();
++    ctx.reg_alloc.SpillFlags();
++    RegAlloc::Realize(Xaddr, Rvalue);
++
++    SharedLabel end = GenSharedLabel();
++
++    code.MOV(Wscratch0, 1);
++    code.STRB(Wscratch0, Xstate, ctx.conf.state_exclusive_state_offset);
++
++    // The version before the value: see ReadAndMark.
++    EmitStripePointer(code, ctx, Xscratch0, *Xaddr, Xscratch1);
++    code.LDAR(Wscratch1, Xscratch0);
++    code.MOV(Xscratch0, ctx.conf.exclusive_reservation);
++    code.STR(Wscratch1, Xscratch0, ExclusiveMonitor::RESERVATION_VERSION_OFFSET);
++    code.MOV(Wscratch1, Xaddr->toW());
++    code.STR(Xscratch1, Xscratch0, ExclusiveMonitor::RESERVATION_ADDRESS_OFFSET);
++    const auto fastmem_location = EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xfastmem, *Xaddr, false, true);
++    code.STR(Rvalue->toX(), Xscratch0, ExclusiveMonitor::RESERVATION_VALUE_OFFSET);
++    if (ordered) {
++        code.DMB(oaknut::BarrierOp::ISH);
++    }
++
++    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, end, fastmem_location] {
++        EmitFastmemPatch(ctx, marker, fastmem_location, code.xptr<CodePtr>());
++
++        // The callback does it all again, and reports the fault if it is one.
++        code.MOV(Xscratch0, Xaddr);
++        ABI_PushRegisters(code, ABI_CALLER_SAVE, 0);
++        code.MOV(X1, Xscratch0);
++        EmitRelocation(code, ctx, ExclusiveReadMemoryLinkTarget(bitsize));
++        code.MOV(Xscratch0, X0);
++        ABI_PopRegisters(code, ABI_CALLER_SAVE, 0);
++        code.MOV(Rvalue.toX(), Xscratch0);
++        if (ordered) {
++            code.DMB(oaknut::BarrierOp::ISH);
++        }
++        ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
++        code.B(*end);
++    });
++
++    code.l(*end);
++}
++
++// ARMv8.1 compare-and-swap instructions: cheaper, but plenty of phones in use have none.
++bool HasLSE() {
++#if defined(__linux__)
++    static const bool has = (getauxval(AT_HWCAP) & (1 << 8)) != 0;  // HWCAP_ATOMICS
++    return has;
++#else
++    return false;
++#endif
++}
++
++// ExclusiveMonitor::DoExclusiveOperation with the compare-and-swap, inline.
++template<size_t bitsize>
++void FastmemEmitExclusiveWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, DoNotFastmemMarker marker) {
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    auto Xaddr = ctx.reg_alloc.ReadX(args[1]);
++    auto Rvalue = ctx.reg_alloc.ReadReg<std::max<std::size_t>(bitsize, 32)>(args[2]);
++    auto Wresult = ctx.reg_alloc.WriteW(inst);
++    const bool ordered = IsOrdered(args[3].GetImmediateAccType());
++    ctx.fpsr.Spill();
++    ctx.reg_alloc.SpillFlags();
++    RegAlloc::Realize(Xaddr, Rvalue, Wresult);
++
++    SharedLabel end = GenSharedLabel();
++    oaknut::Label fail, differs, release, take, swap;
++    const oaknut::XReg Xstripe = Wresult->toX();
++
++    if (ordered) {
++        code.DMB(oaknut::BarrierOp::ISH);
++    }
++
++    // Is there a reservation, for this address, made while no store was in progress?
++    code.LDRB(Wscratch0, Xstate, ctx.conf.state_exclusive_state_offset);
++    code.CBZ(Wscratch0, fail);
++    code.STRB(WZR, Xstate, ctx.conf.state_exclusive_state_offset);
++    code.MOV(Xscratch2, ctx.conf.exclusive_reservation);
++    code.LDR(Xscratch0, Xscratch2, ExclusiveMonitor::RESERVATION_ADDRESS_OFFSET);
++    code.CMP(Xscratch0, Xaddr->toW(), oaknut::AddSubExt::UXTW);
++    code.B(NE, fail);
++
++    // Its stripe: the reserved version -> odd, a store in progress.
++    EmitStripePointer(code, ctx, Xstripe, *Xaddr, Xscratch0);
++    code.LDR(Wscratch2, Xscratch2, ExclusiveMonitor::RESERVATION_VERSION_OFFSET);
++    code.TBNZ(Wscratch2, 0, fail);
++    code.ADD(Wscratch2, Wscratch2, 1);
++    if (HasLSE()) {
++        code.SUB(Wscratch0, Wscratch2, 1);
++        code.CASA(Wscratch0, Wscratch2, Xstripe);
++        code.ADD(Wscratch0, Wscratch0, 1);
++        code.CMP(Wscratch0, Wscratch2);
++        code.B(NE, fail);
++    } else {
++        code.l(take);
++        code.LDAXR(Wscratch0, Xstripe);
++        code.ADD(Wscratch0, Wscratch0, 1);
++        code.CMP(Wscratch0, Wscratch2);
++        code.B(NE, fail);
++        code.STLXR(Wscratch1, Wscratch0, Xstripe);
++        code.CBNZ(Wscratch1, take);
++    }
++
++    // The store itself, if the value is still the one that was read.
++    code.MOV(Xscratch2, ctx.conf.exclusive_reservation);
++    code.LDR(Xscratch2, Xscratch2, ExclusiveMonitor::RESERVATION_VALUE_OFFSET);
++    code.ADD(Xscratch0, Xfastmem, Xaddr->toW(), oaknut::AddSubExt::UXTW);
++    CodePtr load_location, store_location;
++    if (HasLSE()) {
++        code.MOV(Xscratch1, Xscratch2);
++        load_location = store_location = code.xptr<CodePtr>();
++        if constexpr (bitsize == 8) {
++            code.CASALB(Wscratch1, Rvalue->toW(), Xscratch0);
++        } else if constexpr (bitsize == 16) {
++            code.CASALH(Wscratch1, Rvalue->toW(), Xscratch0);
++        } else if constexpr (bitsize == 32) {
++            code.CASAL(Wscratch1, Rvalue->toW(), Xscratch0);
++        } else {
++            code.CASAL(Xscratch1, Rvalue->toX(), Xscratch0);
++        }
++        // the value was read zero-extended, and so is what the swap returns
++        code.CMP(Xscratch1, Xscratch2);
++        code.CSET(Wscratch1, NE);
++    } else {
++        code.l(swap);
++        load_location = code.xptr<CodePtr>();
++        if constexpr (bitsize == 8) {
++            code.LDAXRB(Wscratch1, Xscratch0);
++            code.CMP(Wscratch1, Wscratch2, oaknut::AddSubExt::UXTB);
++        } else if constexpr (bitsize == 16) {
++            code.LDAXRH(Wscratch1, Xscratch0);
++            code.CMP(Wscratch1, Wscratch2, oaknut::AddSubExt::UXTH);
++        } else if constexpr (bitsize == 32) {
++            code.LDAXR(Wscratch1, Xscratch0);
++            code.CMP(Wscratch1, Wscratch2);
++        } else {
++            code.LDAXR(Xscratch1, Xscratch0);
++            code.CMP(Xscratch1, Xscratch2);
++        }
++        code.B(NE, differs);
++        store_location = code.xptr<CodePtr>();
++        if constexpr (bitsize == 8) {
++            code.STLXRB(Wscratch1, Rvalue->toW(), Xscratch0);
++        } else if constexpr (bitsize == 16) {
++            code.STLXRH(Wscratch1, Rvalue->toW(), Xscratch0);
++        } else if constexpr (bitsize == 32) {
++            code.STLXR(Wscratch1, Rvalue->toW(), Xscratch0);
++        } else {
++            code.STLXR(Wscratch1, Rvalue->toX(), Xscratch0);
++        }
++        code.CBNZ(Wscratch1, swap);
++        code.B(release);
++
++        code.l(differs);
++        code.MOV(Wscratch1, 1);
++    }
++
++    // The stripe to its next even version; Wscratch1 is the outcome.
++    code.l(release);
++    code.MOV(Xscratch2, ctx.conf.exclusive_reservation);
++    code.LDR(Wscratch0, Xscratch2, ExclusiveMonitor::RESERVATION_VERSION_OFFSET);
++    code.ADD(Wscratch0, Wscratch0, 2);
++    code.STLR(Wscratch0, Xstripe);
++    code.MOV(*Wresult, Wscratch1);
++    if (ordered) {
++        code.DMB(oaknut::BarrierOp::ISH);
++    }
++    code.B(*end);
++
++    code.l(fail);
++    code.MOV(*Wresult, 1);
++
++    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, Wresult = *Wresult, Xstripe, end, load_location, store_location] {
++        EmitFastmemPatch(ctx, marker, load_location, code.xptr<CodePtr>());
++        EmitFastmemPatch(ctx, marker, store_location, code.xptr<CodePtr>());
++
++        // Hand the stripe back as it was, so the reservation still holds, and let the callback do
++        // it all again and report the fault if it is one.
++        code.MOV(Xscratch2, ctx.conf.exclusive_reservation);
++        code.LDR(Wscratch0, Xscratch2, ExclusiveMonitor::RESERVATION_VERSION_OFFSET);
++        code.STLR(Wscratch0, Xstripe);
++        code.MOV(Wscratch0, Xaddr.toW());
++        code.MOV(Xscratch1, Rvalue.toX());
++        ABI_PushRegisters(code, ABI_CALLER_SAVE, 0);
++        code.MOV(X1, Xscratch0);
++        code.MOV(X2, Xscratch1);
++        EmitRelocation(code, ctx, ExclusiveWriteMemoryLinkTarget(bitsize));
++        code.MOV(Xscratch0, X0);
++        ABI_PopRegisters(code, ABI_CALLER_SAVE, 0);
++        code.MOV(Wresult, Wscratch0);
++        code.DMB(oaknut::BarrierOp::ISH);
++        ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
++        code.B(*end);
++    });
++
++    code.l(*end);
++}
++
+ }  // namespace
+ 
+ template<size_t bitsize>
+@@ -640,6 +877,12 @@ void EmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* ins
+ 
+ template<size_t bitsize>
+ void EmitExclusiveReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
++    if constexpr (bitsize != 128) {
++        if (const auto marker = ShouldFastmemExclusive(ctx, inst)) {
++            FastmemEmitExclusiveReadMemory<bitsize>(code, ctx, inst, *marker);
++            return;
++        }
++    }
+     CallbackOnlyEmitExclusiveReadMemory<bitsize>(code, ctx, inst);
+ }
+ 
+@@ -656,6 +899,12 @@ void EmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* in
+ 
+ template<size_t bitsize>
+ void EmitExclusiveWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
++    if constexpr (bitsize != 128) {
++        if (const auto marker = ShouldFastmemExclusive(ctx, inst)) {
++            FastmemEmitExclusiveWriteMemory<bitsize>(code, ctx, inst, *marker);
++            return;
++        }
++    }
+     CallbackOnlyEmitExclusiveWriteMemory<bitsize>(code, ctx, inst);
+ }
+ 
+diff --git a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp
+index e0a53bf..f9306a6 100644
+--- a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp
++++ b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp
+@@ -46,9 +46,18 @@ using A64FullVectorWidth = std::integral_constant<size_t, 128>;
+ template<typename T>
+ using VectorArray = std::array<T, A64FullVectorWidth::value / mcl::bitsizeof<T>>;
+ 
++// ASIMD arithmetic always flushes denormals and returns the default NaN, whatever FPSCR says, so
++// every instruction of it switched FPCR and back: far dearer than the arithmetic itself. With
++// Unsafe_IgnoreStandardFPCRValue those two differences are let go; a different rounding mode is not.
++static bool NeedsStandardFPCR(EmitContext& ctx, bool fpcr_controlled) {
++    const u32 differs = ctx.FPCR(fpcr_controlled).Value() ^ ctx.FPCR().Value();
++    constexpr u32 fz_dn = (1u << 24) | (1u << 25) | (1u << 19);
++    return (ctx.conf.HasOptimization(OptimizationFlag::Unsafe_IgnoreStandardFPCRValue) ? differs & ~fz_dn : differs) != 0;
++}
++
+ template<typename EmitFn>
+ static void MaybeStandardFPSCRValue(oaknut::CodeGenerator& code, EmitContext& ctx, bool fpcr_controlled, EmitFn emit) {
+-    if (ctx.FPCR(fpcr_controlled) != ctx.FPCR()) {
++    if (NeedsStandardFPCR(ctx, fpcr_controlled)) {
+         code.MOV(Wscratch0, ctx.FPCR(fpcr_controlled).Value());
+         code.MSR(oaknut::SystemReg::FPCR, Xscratch0);
+         emit();
+diff --git a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/exclusive_monitor.cpp b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/exclusive_monitor.cpp
+index d57a29c..d9a2307 100644
+--- a/translator/third_party/dynarmic/src/dynarmic/backend/arm64/exclusive_monitor.cpp
++++ b/translator/third_party/dynarmic/src/dynarmic/backend/arm64/exclusive_monitor.cpp
+@@ -12,7 +12,8 @@
+ namespace Dynarmic {
+ 
+ ExclusiveMonitor::ExclusiveMonitor(size_t processor_count)
+-        : exclusive_addresses(processor_count, INVALID_EXCLUSIVE_ADDRESS), exclusive_values(processor_count) {}
++        : exclusive_addresses(processor_count, INVALID_EXCLUSIVE_ADDRESS), exclusive_values(processor_count)
++        , reservations(processor_count) {}
+ 
+ size_t ExclusiveMonitor::GetProcessorCount() const {
+     return exclusive_addresses.size();
+@@ -26,33 +27,14 @@ void ExclusiveMonitor::Unlock() {
+     lock.Unlock();
+ }
+ 
+-bool ExclusiveMonitor::CheckAndClear(size_t processor_id, VAddr address) {
+-    const VAddr masked_address = address & RESERVATION_GRANULE_MASK;
+-
+-    Lock();
+-    if (exclusive_addresses[processor_id] != masked_address) {
+-        Unlock();
+-        return false;
+-    }
+-
+-    for (VAddr& other_address : exclusive_addresses) {
+-        if (other_address == masked_address) {
+-            other_address = INVALID_EXCLUSIVE_ADDRESS;
+-        }
+-    }
+-    return true;
+-}
+-
+ void ExclusiveMonitor::Clear() {
+-    Lock();
+-    std::fill(exclusive_addresses.begin(), exclusive_addresses.end(), INVALID_EXCLUSIVE_ADDRESS);
+-    Unlock();
++    for (Reservation& reservation : reservations) {
++        reservation.address.store(INVALID_EXCLUSIVE_ADDRESS, std::memory_order_relaxed);
++    }
+ }
+ 
+ void ExclusiveMonitor::ClearProcessor(size_t processor_id) {
+-    Lock();
+-    exclusive_addresses[processor_id] = INVALID_EXCLUSIVE_ADDRESS;
+-    Unlock();
++    reservations[processor_id].address.store(INVALID_EXCLUSIVE_ADDRESS, std::memory_order_relaxed);
+ }
+ 
+ }  // namespace Dynarmic
+diff --git a/translator/third_party/dynarmic/src/dynarmic/interface/exclusive_monitor.h b/translator/third_party/dynarmic/src/dynarmic/interface/exclusive_monitor.h
+index 4813675..816f1ad 100644
+--- a/translator/third_party/dynarmic/src/dynarmic/interface/exclusive_monitor.h
++++ b/translator/third_party/dynarmic/src/dynarmic/interface/exclusive_monitor.h
+@@ -21,6 +21,14 @@ using Vector = std::array<std::uint64_t, 2>;
+ 
+ class ExclusiveMonitor {
+ public:
++#if defined(__aarch64__)
++    /// What translated code needs to do ReadAndMark / DoExclusiveOperation itself.
++    static constexpr size_t RESERVATION_ADDRESS_OFFSET = 0, RESERVATION_VALUE_OFFSET = 8, RESERVATION_VERSION_OFFSET = 24;
++    static constexpr size_t STRIPE_COUNT_LOG2 = 12, STRIPE_SIZE_LOG2 = 6;
++    std::uint64_t ReservationPointer(size_t processor_id) const { return reinterpret_cast<std::uint64_t>(&reservations[processor_id]); }
++    std::uint64_t StripesPointer() const { return reinterpret_cast<std::uint64_t>(stripes.data()); }
++#endif
++
+     /// @param processor_count Maximum number of processors using this global
+     ///                        exclusive monitor. Each processor must have a
+     ///                        unique id.
+@@ -35,12 +43,24 @@ public:
+         static_assert(std::is_trivially_copyable_v<T>);
+         const VAddr masked_address = address & RESERVATION_GRANULE_MASK;
+ 
++#if defined(__aarch64__)
++        // The version is read before the value: a store-exclusive in between changes it, and ours
++        // then fails. An odd version (a store in progress) is recorded as is and fails the same way.
++        Reservation& mine = reservations[processor_id];
++        const std::uint32_t version = StripeFor(masked_address).load(std::memory_order_acquire);
++        const T value = op();
++        std::memcpy(mine.value.data(), &value, sizeof(T));
++        mine.version = version;
++        mine.address.store(masked_address, std::memory_order_relaxed);
++        return value;
++#else
+         Lock();
+         exclusive_addresses[processor_id] = masked_address;
+         const T value = op();
+         std::memcpy(exclusive_values[processor_id].data(), &value, sizeof(T));
+         Unlock();
+         return value;
++#endif
+     }
+ 
+     /// Checks to see if processor processor_id has exclusive access to the
+@@ -50,6 +70,27 @@ public:
+     template<typename T, typename Function>
+     bool DoExclusiveOperation(size_t processor_id, VAddr address, Function op) {
+         static_assert(std::is_trivially_copyable_v<T>);
++#if defined(__aarch64__)
++        // One lock for all threads, held while every processor's reservation was scanned, made each
++        // guest atomic wait for all the others. Reservations are versions of address stripes here,
++        // so only stores to the same stripe meet. `op` must itself be an atomic compare-and-swap.
++        const VAddr masked_address = address & RESERVATION_GRANULE_MASK;
++        Reservation& mine = reservations[processor_id];
++        const bool held = mine.address.exchange(INVALID_EXCLUSIVE_ADDRESS, std::memory_order_relaxed) == masked_address;
++        std::uint32_t version = mine.version;
++        if (!held || (version & 1) != 0) {
++            return false;
++        }
++        std::atomic<std::uint32_t>& stripe = StripeFor(masked_address);
++        if (!stripe.compare_exchange_strong(version, version + 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {
++            return false;
++        }
++        T expected;
++        std::memcpy(&expected, mine.value.data(), sizeof(T));
++        const bool stored = op(expected);
++        stripe.store(version + 2, std::memory_order_release);
++        return stored;
++#else
+         if (!CheckAndClear(processor_id, address)) {
+             return false;
+         }
+@@ -60,6 +101,7 @@ public:
+ 
+         Unlock();
+         return result;
++#endif
+     }
+ 
+     /// Unmark everything.
+@@ -83,6 +125,28 @@ private:
+     SpinLock lock;
+     std::vector<VAddr> exclusive_addresses;
+     std::vector<Vector> exclusive_values;
++
++#if defined(__aarch64__)
++    // Written by its own processor only (Clear() aside); a cache line each.
++    struct alignas(64) Reservation {
++        std::atomic<VAddr> address{INVALID_EXCLUSIVE_ADDRESS};
++        Vector value{};
++        std::uint32_t version = 0;
++    };
++    struct alignas(64) Stripe {
++        std::atomic<std::uint32_t> version{0};
++    };
++    static constexpr size_t STRIPE_COUNT = size_t{1} << STRIPE_COUNT_LOG2;
++    static_assert(sizeof(Stripe) == size_t{1} << STRIPE_SIZE_LOG2);
++    static_assert(offsetof(Reservation, address) == RESERVATION_ADDRESS_OFFSET);
++    static_assert(offsetof(Reservation, value) == RESERVATION_VALUE_OFFSET);
++    static_assert(offsetof(Reservation, version) == RESERVATION_VERSION_OFFSET);
++    std::atomic<std::uint32_t>& StripeFor(VAddr address) {
++        return stripes[(address >> 3) % STRIPE_COUNT].version;  // the arm64 emitter computes the same
++    }
++    std::vector<Reservation> reservations;
++    std::vector<Stripe> stripes = std::vector<Stripe>(STRIPE_COUNT);
++#endif
+ };
+ 
+ }  // namespace Dynarmic
+diff --git a/translator/third_party/patches/dynarmic-0005-clear-rsb-with-cache.patch b/translator/third_party/patches/dynarmic-0005-clear-rsb-with-cache.patch
+new file mode 100644
+index 0000000..52b9039
+--- /dev/null
++++ b/translator/third_party/patches/dynarmic-0005-clear-rsb-with-cache.patch
+@@ -0,0 +1,52 @@
++diff -ru a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
++--- a/src/dynarmic/backend/arm64/a32_address_space.cpp	2026-12-12 18:40:14
+++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp	2026-12-12 19:22:34
++@@ -320,12 +320,22 @@
++ 
++         code.LDR(X0, l_this);
++         code.MOV(X1, Xstate);
+++        code.MOV(X2, SP);
++         code.LDR(Xscratch0, l_addr);
++         code.BLR(Xscratch0);
++         code.BR(X0);
++ 
++-        const auto fn = [](A32AddressSpace& self, A32JitState& context) -> CodePtr {
++-            return self.GetOrEmit(context.GetLocationDescriptor());
+++        const auto fn = [](A32AddressSpace& self, A32JitState& context, StackLayout& stack) -> CodePtr {
+++            const u64 generation = self.cache_generation;
+++            const CodePtr entry = self.GetOrEmit(context.GetLocationDescriptor());
+++            if (self.cache_generation != generation) {
+++                // The cache filled up and was cleared under a running guest: the return stack buffer
+++                // of this run still points at the old blocks, whose memory is being reused.
+++                for (auto& item : stack.rsb) {
+++                    item.code_ptr = mcl::bit_cast<u64>(self.prelude_info.return_to_dispatcher);
+++                }
+++            }
+++            return entry;
++         };
++ 
++         code.align(8);
++diff -ru a/src/dynarmic/backend/arm64/address_space.cpp b/src/dynarmic/backend/arm64/address_space.cpp
++--- a/src/dynarmic/backend/arm64/address_space.cpp	2026-12-12 18:40:14
+++++ b/src/dynarmic/backend/arm64/address_space.cpp	2026-12-12 19:22:34
++@@ -90,6 +90,7 @@
++ }
++ 
++ void AddressSpace::ClearCache() {
+++    ++cache_generation;
++     block_entries.clear();
++     reverse_block_entries.clear();
++     block_infos.clear();
++diff -ru a/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/backend/arm64/address_space.h
++--- a/src/dynarmic/backend/arm64/address_space.h	2026-12-12 18:40:14
+++++ b/src/dynarmic/backend/arm64/address_space.h	2026-12-12 19:22:34
++@@ -133,6 +133,9 @@
++         void* add_ticks;
++         void* get_ticks_remaining;
++     } prelude_info;
+++
+++    // Counts ClearCache calls, so a dispatcher can tell that the code its caller remembers is gone.
+++    u64 cache_generation = 0;
++ };
++ 
++ }  // namespace Dynarmic::Backend::Arm64
+diff --git a/translator/third_party/patches/dynarmic-0006-arm64-exclusive-monitor-without-global-lock.patch b/translator/third_party/patches/dynarmic-0006-arm64-exclusive-monitor-without-global-lock.patch
+new file mode 100644
+index 0000000..98c0ab6
+--- /dev/null
++++ b/translator/third_party/patches/dynarmic-0006-arm64-exclusive-monitor-without-global-lock.patch
+@@ -0,0 +1,138 @@
++--- a/src/dynarmic/interface/exclusive_monitor.h
+++++ b/src/dynarmic/interface/exclusive_monitor.h
++@@ -35,12 +35,24 @@
++         static_assert(std::is_trivially_copyable_v<T>);
++         const VAddr masked_address = address & RESERVATION_GRANULE_MASK;
++ 
+++#if defined(__aarch64__)
+++        // The version is read before the value: a store-exclusive in between changes it, and ours
+++        // then fails. An odd version (a store in progress) is recorded as is and fails the same way.
+++        Reservation& mine = reservations[processor_id];
+++        const std::uint32_t version = StripeFor(masked_address).load(std::memory_order_acquire);
+++        const T value = op();
+++        std::memcpy(mine.value.data(), &value, sizeof(T));
+++        mine.version = version;
+++        mine.address.store(masked_address, std::memory_order_relaxed);
+++        return value;
+++#else
++         Lock();
++         exclusive_addresses[processor_id] = masked_address;
++         const T value = op();
++         std::memcpy(exclusive_values[processor_id].data(), &value, sizeof(T));
++         Unlock();
++         return value;
+++#endif
++     }
++ 
++     /// Checks to see if processor processor_id has exclusive access to the
++@@ -50,6 +62,27 @@
++     template<typename T, typename Function>
++     bool DoExclusiveOperation(size_t processor_id, VAddr address, Function op) {
++         static_assert(std::is_trivially_copyable_v<T>);
+++#if defined(__aarch64__)
+++        // One lock for all threads, held while every processor's reservation was scanned, made each
+++        // guest atomic wait for all the others. Reservations are versions of address stripes here,
+++        // so only stores to the same stripe meet. `op` must itself be an atomic compare-and-swap.
+++        const VAddr masked_address = address & RESERVATION_GRANULE_MASK;
+++        Reservation& mine = reservations[processor_id];
+++        const bool held = mine.address.exchange(INVALID_EXCLUSIVE_ADDRESS, std::memory_order_relaxed) == masked_address;
+++        std::uint32_t version = mine.version;
+++        if (!held || (version & 1) != 0) {
+++            return false;
+++        }
+++        std::atomic<std::uint32_t>& stripe = StripeFor(masked_address);
+++        if (!stripe.compare_exchange_strong(version, version + 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+++            return false;
+++        }
+++        T expected;
+++        std::memcpy(&expected, mine.value.data(), sizeof(T));
+++        const bool stored = op(expected);
+++        stripe.store(version + 2, std::memory_order_release);
+++        return stored;
+++#else
++         if (!CheckAndClear(processor_id, address)) {
++             return false;
++         }
++@@ -60,6 +93,7 @@
++ 
++         Unlock();
++         return result;
+++#endif
++     }
++ 
++     /// Unmark everything.
++@@ -83,6 +117,24 @@
++     SpinLock lock;
++     std::vector<VAddr> exclusive_addresses;
++     std::vector<Vector> exclusive_values;
+++
+++#if defined(__aarch64__)
+++    // Written by its own processor only (Clear() aside); a cache line each.
+++    struct alignas(64) Reservation {
+++        std::atomic<VAddr> address{INVALID_EXCLUSIVE_ADDRESS};
+++        Vector value{};
+++        std::uint32_t version = 0;
+++    };
+++    struct alignas(64) Stripe {
+++        std::atomic<std::uint32_t> version{0};
+++    };
+++    static constexpr size_t STRIPE_COUNT = 4096;
+++    std::atomic<std::uint32_t>& StripeFor(VAddr address) {
+++        return stripes[((address >> 3) * 0x9E3779B97F4A7C15ull) >> 52].version;
+++    }
+++    std::vector<Reservation> reservations;
+++    std::vector<Stripe> stripes = std::vector<Stripe>(STRIPE_COUNT);
+++#endif
++ };
++ 
++ }  // namespace Dynarmic
++--- a/src/dynarmic/backend/arm64/exclusive_monitor.cpp
+++++ b/src/dynarmic/backend/arm64/exclusive_monitor.cpp
++@@ -12,7 +12,8 @@
++ namespace Dynarmic {
++ 
++ ExclusiveMonitor::ExclusiveMonitor(size_t processor_count)
++-        : exclusive_addresses(processor_count, INVALID_EXCLUSIVE_ADDRESS), exclusive_values(processor_count) {}
+++        : exclusive_addresses(processor_count, INVALID_EXCLUSIVE_ADDRESS), exclusive_values(processor_count)
+++        , reservations(processor_count) {}
++ 
++ size_t ExclusiveMonitor::GetProcessorCount() const {
++     return exclusive_addresses.size();
++@@ -26,33 +27,14 @@
++     lock.Unlock();
++ }
++ 
++-bool ExclusiveMonitor::CheckAndClear(size_t processor_id, VAddr address) {
++-    const VAddr masked_address = address & RESERVATION_GRANULE_MASK;
++-
++-    Lock();
++-    if (exclusive_addresses[processor_id] != masked_address) {
++-        Unlock();
++-        return false;
+++void ExclusiveMonitor::Clear() {
+++    for (Reservation& reservation : reservations) {
+++        reservation.address.store(INVALID_EXCLUSIVE_ADDRESS, std::memory_order_relaxed);
++     }
++-
++-    for (VAddr& other_address : exclusive_addresses) {
++-        if (other_address == masked_address) {
++-            other_address = INVALID_EXCLUSIVE_ADDRESS;
++-        }
++-    }
++-    return true;
++ }
++ 
++-void ExclusiveMonitor::Clear() {
++-    Lock();
++-    std::fill(exclusive_addresses.begin(), exclusive_addresses.end(), INVALID_EXCLUSIVE_ADDRESS);
++-    Unlock();
++-}
++-
++ void ExclusiveMonitor::ClearProcessor(size_t processor_id) {
++-    Lock();
++-    exclusive_addresses[processor_id] = INVALID_EXCLUSIVE_ADDRESS;
++-    Unlock();
+++    reservations[processor_id].address.store(INVALID_EXCLUSIVE_ADDRESS, std::memory_order_relaxed);
++ }
++ 
++ }  // namespace Dynarmic
+diff --git a/translator/third_party/patches/dynarmic-0007-arm64-inline-exclusives-fast-dispatch.patch b/translator/third_party/patches/dynarmic-0007-arm64-inline-exclusives-fast-dispatch.patch
+new file mode 100644
+index 0000000..db29e9e
+--- /dev/null
++++ b/translator/third_party/patches/dynarmic-0007-arm64-inline-exclusives-fast-dispatch.patch
+@@ -0,0 +1,504 @@
++--- a/src/dynarmic/interface/exclusive_monitor.h
+++++ b/src/dynarmic/interface/exclusive_monitor.h
++@@ -21,6 +21,14 @@
++ 
++ class ExclusiveMonitor {
++ public:
+++#if defined(__aarch64__)
+++    /// What translated code needs to do ReadAndMark / DoExclusiveOperation itself.
+++    static constexpr size_t RESERVATION_ADDRESS_OFFSET = 0, RESERVATION_VALUE_OFFSET = 8, RESERVATION_VERSION_OFFSET = 24;
+++    static constexpr size_t STRIPE_COUNT_LOG2 = 12, STRIPE_SIZE_LOG2 = 6;
+++    std::uint64_t ReservationPointer(size_t processor_id) const { return reinterpret_cast<std::uint64_t>(&reservations[processor_id]); }
+++    std::uint64_t StripesPointer() const { return reinterpret_cast<std::uint64_t>(stripes.data()); }
+++#endif
+++
++     /// @param processor_count Maximum number of processors using this global
++     ///                        exclusive monitor. Each processor must have a
++     ///                        unique id.
++@@ -128,9 +136,13 @@
++     struct alignas(64) Stripe {
++         std::atomic<std::uint32_t> version{0};
++     };
++-    static constexpr size_t STRIPE_COUNT = 4096;
+++    static constexpr size_t STRIPE_COUNT = size_t{1} << STRIPE_COUNT_LOG2;
+++    static_assert(sizeof(Stripe) == size_t{1} << STRIPE_SIZE_LOG2);
+++    static_assert(offsetof(Reservation, address) == RESERVATION_ADDRESS_OFFSET);
+++    static_assert(offsetof(Reservation, value) == RESERVATION_VALUE_OFFSET);
+++    static_assert(offsetof(Reservation, version) == RESERVATION_VERSION_OFFSET);
++     std::atomic<std::uint32_t>& StripeFor(VAddr address) {
++-        return stripes[((address >> 3) * 0x9E3779B97F4A7C15ull) >> 52].version;
+++        return stripes[(address >> 3) % STRIPE_COUNT].version;  // the arm64 emitter computes the same
++     }
++     std::vector<Reservation> reservations;
++     std::vector<Stripe> stripes = std::vector<Stripe>(STRIPE_COUNT);
++--- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
+++++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
++@@ -8,6 +8,10 @@
++ #include <optional>
++ #include <utility>
++ 
+++#if defined(__linux__)
+++#    include <sys/auxv.h>
+++#endif
+++
++ #include <mcl/bit_cast.hpp>
++ #include <oaknut/oaknut.hpp>
++ 
++@@ -17,6 +21,7 @@
++ #include "dynarmic/backend/arm64/fastmem.h"
++ #include "dynarmic/backend/arm64/fpsr_manager.h"
++ #include "dynarmic/backend/arm64/reg_alloc.h"
+++#include "dynarmic/interface/exclusive_monitor.h"
++ #include "dynarmic/ir/acc_type.h"
++ #include "dynarmic/ir/basic_block.h"
++ #include "dynarmic/ir/microinstruction.h"
++@@ -615,6 +620,83 @@
++             code.DMB(oaknut::BarrierOp::ISH);
++         }
++         EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(bitsize));
+++        if (ordered) {
+++            code.DMB(oaknut::BarrierOp::ISH);
+++        }
+++        ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
+++        code.B(*end);
+++    });
+++
+++    code.l(*end);
+++}
+++
+++// Which of the two ways an exclusive access is emitted.
+++std::optional<DoNotFastmemMarker> ShouldFastmemExclusive(EmitContext& ctx, IR::Inst* inst) {
+++    if (ctx.conf.exclusive_reservation == 0 || !ShouldExt32(ctx)) {
+++        return std::nullopt;
+++    }
+++    return ShouldFastmem(ctx, inst);
+++}
+++
+++// Xstripe = the version counter that guards the address
+++void EmitStripePointer(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xstripe, oaknut::XReg Xaddr, oaknut::XReg Xtemp) {
+++    code.MOV(Xstripe, ctx.conf.exclusive_stripes);
+++    code.UBFX(Xtemp, Xaddr, 3, ExclusiveMonitor::STRIPE_COUNT_LOG2);
+++    code.ADD(Xstripe, Xstripe, Xtemp, oaknut::AddSubShift::LSL, ExclusiveMonitor::STRIPE_SIZE_LOG2);
+++}
+++
+++void EmitFastmemPatch(EmitContext& ctx, DoNotFastmemMarker marker, CodePtr location, CodePtr resume) {
+++    ctx.ebi.fastmem_patch_info.emplace(
+++        location - ctx.ebi.entry_point,
+++        FastmemPatchInfo{
+++            .marker = marker,
+++            .fc = FakeCall{
+++                .call_pc = mcl::bit_cast<u64>(resume),
+++            },
+++            .recompile = ctx.conf.recompile_on_fastmem_failure,
+++        });
+++}
+++
+++// ExclusiveMonitor::ReadAndMark, inline.
+++template<size_t bitsize>
+++void FastmemEmitExclusiveReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, DoNotFastmemMarker marker) {
+++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+++    auto Xaddr = ctx.reg_alloc.ReadX(args[1]);
+++    auto Rvalue = ctx.reg_alloc.WriteReg<std::max<std::size_t>(bitsize, 32)>(inst);
+++    const bool ordered = IsOrdered(args[2].GetImmediateAccType());
+++    ctx.fpsr.Spill();
+++    ctx.reg_alloc.SpillFlags();
+++    RegAlloc::Realize(Xaddr, Rvalue);
+++
+++    SharedLabel end = GenSharedLabel();
+++
+++    code.MOV(Wscratch0, 1);
+++    code.STRB(Wscratch0, Xstate, ctx.conf.state_exclusive_state_offset);
+++
+++    // The version before the value: see ReadAndMark.
+++    EmitStripePointer(code, ctx, Xscratch0, *Xaddr, Xscratch1);
+++    code.LDAR(Wscratch1, Xscratch0);
+++    code.MOV(Xscratch0, ctx.conf.exclusive_reservation);
+++    code.STR(Wscratch1, Xscratch0, ExclusiveMonitor::RESERVATION_VERSION_OFFSET);
+++    code.MOV(Wscratch1, Xaddr->toW());
+++    code.STR(Xscratch1, Xscratch0, ExclusiveMonitor::RESERVATION_ADDRESS_OFFSET);
+++    const auto fastmem_location = EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xfastmem, *Xaddr, false, true);
+++    code.STR(Rvalue->toX(), Xscratch0, ExclusiveMonitor::RESERVATION_VALUE_OFFSET);
+++    if (ordered) {
+++        code.DMB(oaknut::BarrierOp::ISH);
+++    }
+++
+++    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, end, fastmem_location] {
+++        EmitFastmemPatch(ctx, marker, fastmem_location, code.xptr<CodePtr>());
+++
+++        // The callback does it all again, and reports the fault if it is one.
+++        code.MOV(Xscratch0, Xaddr);
+++        ABI_PushRegisters(code, ABI_CALLER_SAVE, 0);
+++        code.MOV(X1, Xscratch0);
+++        EmitRelocation(code, ctx, ExclusiveReadMemoryLinkTarget(bitsize));
+++        code.MOV(Xscratch0, X0);
+++        ABI_PopRegisters(code, ABI_CALLER_SAVE, 0);
+++        code.MOV(Rvalue.toX(), Xscratch0);
++         if (ordered) {
++             code.DMB(oaknut::BarrierOp::ISH);
++         }
++@@ -625,6 +707,161 @@
++     code.l(*end);
++ }
++ 
+++// ARMv8.1 compare-and-swap instructions: cheaper, but plenty of phones in use have none.
+++bool HasLSE() {
+++#if defined(__linux__)
+++    static const bool has = (getauxval(AT_HWCAP) & (1 << 8)) != 0;  // HWCAP_ATOMICS
+++    return has;
+++#else
+++    return false;
+++#endif
+++}
+++
+++// ExclusiveMonitor::DoExclusiveOperation with the compare-and-swap, inline.
+++template<size_t bitsize>
+++void FastmemEmitExclusiveWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, DoNotFastmemMarker marker) {
+++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+++    auto Xaddr = ctx.reg_alloc.ReadX(args[1]);
+++    auto Rvalue = ctx.reg_alloc.ReadReg<std::max<std::size_t>(bitsize, 32)>(args[2]);
+++    auto Wresult = ctx.reg_alloc.WriteW(inst);
+++    const bool ordered = IsOrdered(args[3].GetImmediateAccType());
+++    ctx.fpsr.Spill();
+++    ctx.reg_alloc.SpillFlags();
+++    RegAlloc::Realize(Xaddr, Rvalue, Wresult);
+++
+++    SharedLabel end = GenSharedLabel();
+++    oaknut::Label fail, differs, release, take, swap;
+++    const oaknut::XReg Xstripe = Wresult->toX();
+++
+++    if (ordered) {
+++        code.DMB(oaknut::BarrierOp::ISH);
+++    }
+++
+++    // Is there a reservation, for this address, made while no store was in progress?
+++    code.LDRB(Wscratch0, Xstate, ctx.conf.state_exclusive_state_offset);
+++    code.CBZ(Wscratch0, fail);
+++    code.STRB(WZR, Xstate, ctx.conf.state_exclusive_state_offset);
+++    code.MOV(Xscratch2, ctx.conf.exclusive_reservation);
+++    code.LDR(Xscratch0, Xscratch2, ExclusiveMonitor::RESERVATION_ADDRESS_OFFSET);
+++    code.CMP(Xscratch0, Xaddr->toW(), oaknut::AddSubExt::UXTW);
+++    code.B(NE, fail);
+++
+++    // Its stripe: the reserved version -> odd, a store in progress.
+++    EmitStripePointer(code, ctx, Xstripe, *Xaddr, Xscratch0);
+++    code.LDR(Wscratch2, Xscratch2, ExclusiveMonitor::RESERVATION_VERSION_OFFSET);
+++    code.TBNZ(Wscratch2, 0, fail);
+++    code.ADD(Wscratch2, Wscratch2, 1);
+++    if (HasLSE()) {
+++        code.SUB(Wscratch0, Wscratch2, 1);
+++        code.CASA(Wscratch0, Wscratch2, Xstripe);
+++        code.ADD(Wscratch0, Wscratch0, 1);
+++        code.CMP(Wscratch0, Wscratch2);
+++        code.B(NE, fail);
+++    } else {
+++        code.l(take);
+++        code.LDAXR(Wscratch0, Xstripe);
+++        code.ADD(Wscratch0, Wscratch0, 1);
+++        code.CMP(Wscratch0, Wscratch2);
+++        code.B(NE, fail);
+++        code.STLXR(Wscratch1, Wscratch0, Xstripe);
+++        code.CBNZ(Wscratch1, take);
+++    }
+++
+++    // The store itself, if the value is still the one that was read.
+++    code.MOV(Xscratch2, ctx.conf.exclusive_reservation);
+++    code.LDR(Xscratch2, Xscratch2, ExclusiveMonitor::RESERVATION_VALUE_OFFSET);
+++    code.ADD(Xscratch0, Xfastmem, Xaddr->toW(), oaknut::AddSubExt::UXTW);
+++    CodePtr load_location, store_location;
+++    if (HasLSE()) {
+++        code.MOV(Xscratch1, Xscratch2);
+++        load_location = store_location = code.xptr<CodePtr>();
+++        if constexpr (bitsize == 8) {
+++            code.CASALB(Wscratch1, Rvalue->toW(), Xscratch0);
+++        } else if constexpr (bitsize == 16) {
+++            code.CASALH(Wscratch1, Rvalue->toW(), Xscratch0);
+++        } else if constexpr (bitsize == 32) {
+++            code.CASAL(Wscratch1, Rvalue->toW(), Xscratch0);
+++        } else {
+++            code.CASAL(Xscratch1, Rvalue->toX(), Xscratch0);
+++        }
+++        // the value was read zero-extended, and so is what the swap returns
+++        code.CMP(Xscratch1, Xscratch2);
+++        code.CSET(Wscratch1, NE);
+++    } else {
+++        code.l(swap);
+++        load_location = code.xptr<CodePtr>();
+++        if constexpr (bitsize == 8) {
+++            code.LDAXRB(Wscratch1, Xscratch0);
+++            code.CMP(Wscratch1, Wscratch2, oaknut::AddSubExt::UXTB);
+++        } else if constexpr (bitsize == 16) {
+++            code.LDAXRH(Wscratch1, Xscratch0);
+++            code.CMP(Wscratch1, Wscratch2, oaknut::AddSubExt::UXTH);
+++        } else if constexpr (bitsize == 32) {
+++            code.LDAXR(Wscratch1, Xscratch0);
+++            code.CMP(Wscratch1, Wscratch2);
+++        } else {
+++            code.LDAXR(Xscratch1, Xscratch0);
+++            code.CMP(Xscratch1, Xscratch2);
+++        }
+++        code.B(NE, differs);
+++        store_location = code.xptr<CodePtr>();
+++        if constexpr (bitsize == 8) {
+++            code.STLXRB(Wscratch1, Rvalue->toW(), Xscratch0);
+++        } else if constexpr (bitsize == 16) {
+++            code.STLXRH(Wscratch1, Rvalue->toW(), Xscratch0);
+++        } else if constexpr (bitsize == 32) {
+++            code.STLXR(Wscratch1, Rvalue->toW(), Xscratch0);
+++        } else {
+++            code.STLXR(Wscratch1, Rvalue->toX(), Xscratch0);
+++        }
+++        code.CBNZ(Wscratch1, swap);
+++        code.B(release);
+++
+++        code.l(differs);
+++        code.MOV(Wscratch1, 1);
+++    }
+++
+++    // The stripe to its next even version; Wscratch1 is the outcome.
+++    code.l(release);
+++    code.MOV(Xscratch2, ctx.conf.exclusive_reservation);
+++    code.LDR(Wscratch0, Xscratch2, ExclusiveMonitor::RESERVATION_VERSION_OFFSET);
+++    code.ADD(Wscratch0, Wscratch0, 2);
+++    code.STLR(Wscratch0, Xstripe);
+++    code.MOV(*Wresult, Wscratch1);
+++    if (ordered) {
+++        code.DMB(oaknut::BarrierOp::ISH);
+++    }
+++    code.B(*end);
+++
+++    code.l(fail);
+++    code.MOV(*Wresult, 1);
+++
+++    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, Wresult = *Wresult, Xstripe, end, load_location, store_location] {
+++        EmitFastmemPatch(ctx, marker, load_location, code.xptr<CodePtr>());
+++        EmitFastmemPatch(ctx, marker, store_location, code.xptr<CodePtr>());
+++
+++        // Hand the stripe back as it was, so the reservation still holds, and let the callback do
+++        // it all again and report the fault if it is one.
+++        code.MOV(Xscratch2, ctx.conf.exclusive_reservation);
+++        code.LDR(Wscratch0, Xscratch2, ExclusiveMonitor::RESERVATION_VERSION_OFFSET);
+++        code.STLR(Wscratch0, Xstripe);
+++        code.MOV(Wscratch0, Xaddr.toW());
+++        code.MOV(Xscratch1, Rvalue.toX());
+++        ABI_PushRegisters(code, ABI_CALLER_SAVE, 0);
+++        code.MOV(X1, Xscratch0);
+++        code.MOV(X2, Xscratch1);
+++        EmitRelocation(code, ctx, ExclusiveWriteMemoryLinkTarget(bitsize));
+++        code.MOV(Xscratch0, X0);
+++        ABI_PopRegisters(code, ABI_CALLER_SAVE, 0);
+++        code.MOV(Wresult, Wscratch0);
+++        code.DMB(oaknut::BarrierOp::ISH);
+++        ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
+++        code.B(*end);
+++    });
+++
+++    code.l(*end);
+++}
+++
++ }  // namespace
++ 
++ template<size_t bitsize>
++@@ -640,6 +877,12 @@
++ 
++ template<size_t bitsize>
++ void EmitExclusiveReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+++    if constexpr (bitsize != 128) {
+++        if (const auto marker = ShouldFastmemExclusive(ctx, inst)) {
+++            FastmemEmitExclusiveReadMemory<bitsize>(code, ctx, inst, *marker);
+++            return;
+++        }
+++    }
++     CallbackOnlyEmitExclusiveReadMemory<bitsize>(code, ctx, inst);
++ }
++ 
++@@ -656,6 +899,12 @@
++ 
++ template<size_t bitsize>
++ void EmitExclusiveWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+++    if constexpr (bitsize != 128) {
+++        if (const auto marker = ShouldFastmemExclusive(ctx, inst)) {
+++            FastmemEmitExclusiveWriteMemory<bitsize>(code, ctx, inst, *marker);
+++            return;
+++        }
+++    }
++     CallbackOnlyEmitExclusiveWriteMemory<bitsize>(code, ctx, inst);
++ }
++ 
++--- a/src/dynarmic/backend/arm64/emit_arm64.h
+++++ b/src/dynarmic/backend/arm64/emit_arm64.h
++@@ -156,6 +156,11 @@
++     size_t state_fpsr_offset;
++     size_t state_exclusive_state_offset;
++ 
+++    // ExclusiveMonitor::ReservationPointer / StripesPointer: exclusive accesses go through fastmem,
+++    // inline. 0: through the callbacks.
+++    u64 exclusive_reservation = 0;
+++    u64 exclusive_stripes = 0;
+++
++     // A32 specific
++     std::array<std::shared_ptr<A32::Coprocessor>, 16> coprocessors{};
++ 
++--- a/src/dynarmic/backend/arm64/address_space.h
+++++ b/src/dynarmic/backend/arm64/address_space.h
++@@ -5,7 +5,9 @@
++ 
++ #pragma once
++ 
+++#include <cstdlib>
++ #include <map>
+++#include <memory>
++ #include <optional>
++ 
++ #include <mcl/stdint.hpp>
++@@ -80,6 +82,23 @@
++     tsl::robin_map<CodePtr, EmittedBlockInfo> block_infos;
++     tsl::robin_map<IR::LocationDescriptor, tsl::robin_set<CodePtr>> block_references;
++ 
+++    // Direct-mapped: location descriptor -> entry point of its current block, read by the dispatcher
+++    // in translated code. Zeroed memory is empty (see ClearFastDispatch for descriptor 0).
+++    struct FastDispatchEntry {
+++        u64 descriptor;
+++        CodePtr entry_point;
+++    };
+++    static_assert(sizeof(FastDispatchEntry) == 16);
+++    static constexpr size_t fast_dispatch_bits = 12;
+++    struct FreeDeleter {
+++        void operator()(void* p) const { std::free(p); }
+++    };
+++    std::unique_ptr<FastDispatchEntry[], FreeDeleter> fast_dispatch;
+++    FastDispatchEntry& FastDispatchFor(u64 descriptor) {
+++        return fast_dispatch[(descriptor >> 1) & ((size_t{1} << fast_dispatch_bits) - 1)];
+++    }
+++    void ClearFastDispatch();
+++
++     ExceptionHandler exception_handler;
++     FastmemManager fastmem_manager;
++ 
++--- a/src/dynarmic/backend/arm64/address_space.cpp
+++++ b/src/dynarmic/backend/arm64/address_space.cpp
++@@ -4,6 +4,7 @@
++  */
++ 
++ #include <cstdio>
+++#include <cstring>
++ 
++ #include <mcl/bit_cast.hpp>
++ 
++@@ -24,9 +25,13 @@
++         : code_cache_size(code_cache_size)
++         , mem(code_cache_size)
++         , code(mem.ptr(), mem.ptr())
+++        , fast_dispatch(static_cast<FastDispatchEntry*>(std::calloc(size_t{1} << fast_dispatch_bits, sizeof(FastDispatchEntry))))
++         , fastmem_manager(exception_handler) {
++     ASSERT_MSG(code_cache_size <= 128 * 1024 * 1024, "code_cache_size > 128 MiB not currently supported");
++ 
+++    ASSERT(fast_dispatch);
+++    ClearFastDispatch();
+++
++     exception_handler.Register(mem, code_cache_size);
++     exception_handler.SetFastmemCallback([this](u64 host_pc) {
++         return FastmemCallback(host_pc);
++@@ -35,6 +40,11 @@
++ 
++ AddressSpace::~AddressSpace() = default;
++ 
+++void AddressSpace::ClearFastDispatch() {
+++    std::memset(fast_dispatch.get(), 0, sizeof(FastDispatchEntry) << fast_dispatch_bits);
+++    fast_dispatch[0].descriptor = ~u64{0};  // an empty slot 0 would match a jump to address 0
+++}
+++
++ CodePtr AddressSpace::Get(IR::LocationDescriptor descriptor) {
++     if (const auto iter = block_entries.find(descriptor); iter != block_entries.end()) {
++         return iter->second;
++@@ -61,13 +71,19 @@
++ }
++ 
++ CodePtr AddressSpace::GetOrEmit(IR::LocationDescriptor descriptor) {
++-    if (CodePtr block_entry = Get(descriptor)) {
++-        return block_entry;
+++    // Also asked on every return from the host (syscalls, GL calls): the table first.
+++    FastDispatchEntry& fast = FastDispatchFor(descriptor.Value());
+++    if (fast.descriptor == descriptor.Value() && fast.entry_point) {
+++        return fast.entry_point;
++     }
++ 
++-    IR::Block ir_block = GenerateIR(descriptor);
++-    const EmittedBlockInfo block_info = Emit(std::move(ir_block));
++-    return block_info.entry_point;
+++    CodePtr block_entry = Get(descriptor);
+++    if (!block_entry) {
+++        IR::Block ir_block = GenerateIR(descriptor);
+++        block_entry = Emit(std::move(ir_block)).entry_point;
+++    }
+++    fast = {descriptor.Value(), block_entry};
+++    return block_entry;
++ }
++ 
++ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>& descriptors) {
++@@ -82,6 +98,9 @@
++         // Unlink before removal because InvalidateBasicBlocks can be called within a fastmem callback,
++         // and the currently executing block may have references to itself which need to be unlinked.
++         RelinkForDescriptor(descriptor, nullptr);
+++        if (FastDispatchEntry& fast = FastDispatchFor(descriptor.Value()); fast.descriptor == descriptor.Value()) {
+++            fast = {~u64{0}, nullptr};
+++        }
++ 
++         block_entries.erase(iter);
++     }
++@@ -91,6 +110,7 @@
++ 
++ void AddressSpace::ClearCache() {
++     ++cache_generation;
+++    ClearFastDispatch();
++     block_entries.clear();
++     reverse_block_entries.clear();
++     block_infos.clear();
++--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
+++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
++@@ -308,7 +308,7 @@
++ 
++     prelude_info.return_to_dispatcher = code.xptr<void*>();
++     {
++-        oaknut::Label l_this, l_addr;
+++        oaknut::Label l_this, l_addr, l_table, slow;
++ 
++         code.LDAR(Wscratch0, Xhalt);
++         code.CBNZ(Wscratch0, return_from_run_code);
++@@ -317,7 +317,19 @@
++             code.CMP(Xticks, 0);
++             code.B(LE, return_from_run_code);
++         }
+++
+++        // The blocks indirect jumps went to lately, without leaving translated code.
+++        static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
+++        code.LDUR(X0, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
+++        code.LDR(X2, l_table);
+++        code.UBFX(X1, X0, 1, fast_dispatch_bits);
+++        code.ADD(X2, X2, X1, LSL, 4);
+++        code.LDP(X1, X2, X2);
+++        code.CMP(X1, X0);
+++        code.B(NE, slow);
+++        code.BR(X2);
++ 
+++        code.l(slow);
++         code.LDR(X0, l_this);
++         code.MOV(X1, Xstate);
++         code.MOV(X2, SP);
++@@ -339,6 +351,8 @@
++         };
++ 
++         code.align(8);
+++        code.l(l_table);
+++        code.dx(mcl::bit_cast<u64>(fast_dispatch.get()));
++         code.l(l_this);
++         code.dx(mcl::bit_cast<u64>(this));
++         code.l(l_addr);
++@@ -419,6 +433,8 @@
++         .state_nzcv_offset = offsetof(A32JitState, cpsr_nzcv),
++         .state_fpsr_offset = offsetof(A32JitState, fpsr),
++         .state_exclusive_state_offset = offsetof(A32JitState, exclusive_state),
+++        .exclusive_reservation = conf.fastmem_exclusive_access && conf.global_monitor ? conf.global_monitor->ReservationPointer(conf.processor_id) : 0,
+++        .exclusive_stripes = conf.fastmem_exclusive_access && conf.global_monitor ? conf.global_monitor->StripesPointer() : 0,
++ 
++         .coprocessors = conf.coprocessors,
++ 
+diff --git a/translator/third_party/patches/dynarmic-0008-arm64-ignore-standard-fpcr.patch b/translator/third_party/patches/dynarmic-0008-arm64-ignore-standard-fpcr.patch
+new file mode 100644
+index 0000000..20bfe62
+--- /dev/null
++++ b/translator/third_party/patches/dynarmic-0008-arm64-ignore-standard-fpcr.patch
+@@ -0,0 +1,22 @@
++--- a/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp
+++++ b/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp
++@@ -46,9 +46,18 @@
++ template<typename T>
++ using VectorArray = std::array<T, A64FullVectorWidth::value / mcl::bitsizeof<T>>;
++ 
+++// ASIMD arithmetic always flushes denormals and returns the default NaN, whatever FPSCR says, so
+++// every instruction of it switched FPCR and back: far dearer than the arithmetic itself. With
+++// Unsafe_IgnoreStandardFPCRValue those two differences are let go; a different rounding mode is not.
+++static bool NeedsStandardFPCR(EmitContext& ctx, bool fpcr_controlled) {
+++    const u32 differs = ctx.FPCR(fpcr_controlled).Value() ^ ctx.FPCR().Value();
+++    constexpr u32 fz_dn = (1u << 24) | (1u << 25) | (1u << 19);
+++    return (ctx.conf.HasOptimization(OptimizationFlag::Unsafe_IgnoreStandardFPCRValue) ? differs & ~fz_dn : differs) != 0;
+++}
+++
++ template<typename EmitFn>
++ static void MaybeStandardFPSCRValue(oaknut::CodeGenerator& code, EmitContext& ctx, bool fpcr_controlled, EmitFn emit) {
++-    if (ctx.FPCR(fpcr_controlled) != ctx.FPCR()) {
+++    if (NeedsStandardFPCR(ctx, fpcr_controlled)) {
++         code.MOV(Wscratch0, ctx.FPCR(fpcr_controlled).Value());
++         code.MSR(oaknut::SystemReg::FPCR, Xscratch0);
++         emit();
