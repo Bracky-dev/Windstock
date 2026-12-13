@@ -153,6 +153,17 @@ object Launcher {
         PythonServer.start(context, p.serverPort, p.serverPlainPort, p.gameEditorPort, tunnel)
     }
 
+    /** Back in front: check the listeners, and in Windstock Online connect again if it was stopped
+     *  (the notification's Stop, for one) or failed. start() runs once per process, so the Play
+     *  screen stayed on "not started" until Play was pressed (2026-12-13). */
+    fun resumed(context: Context) {
+        PythonServer.revive {
+            val s = PythonServer.state.value
+            if (started && _prefs.value.serverMode == ServerMode.ONLINE &&
+                (s == ServerState.STOPPED || s == ServerState.FAILED)) startServer(context)
+        }
+    }
+
     /** True when this mode runs something in the launcher that the game needs. */
     private fun needsLocalServer(p: LauncherPrefs) =
         p.serverMode == ServerMode.EMBEDDED || (p.serverMode == ServerMode.ONLINE && p.onlineEndpoint != null)

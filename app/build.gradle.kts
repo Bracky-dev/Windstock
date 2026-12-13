@@ -26,7 +26,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = buildCode
-        versionName = "2.1 ($buildStamp)"
+        versionName = "2.2 ($buildStamp)"
     }
 
     // Two apps from one source tree:

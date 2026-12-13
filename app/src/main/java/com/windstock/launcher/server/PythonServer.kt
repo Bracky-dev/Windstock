@@ -117,6 +117,8 @@ object PythonServer {
 
     /** What is behind the ports right now: "" = the game server, "ip:port" = the Online tunnel. */
     @Volatile private var runningTunnel: String? = null
+    /** Counts start() and stop(): the late status check of a stop must not undo a newer start. */
+    @Volatile private var request = 0
 
     /**
      * Starts what runs behind the two loopback ports. [tunnel] empty: the game
@@ -128,6 +130,7 @@ object PythonServer {
         val busy = _state.value == ServerState.RUNNING || _state.value == ServerState.STARTING
         if (busy && runningTunnel == tunnel) return
         runningTunnel = tunnel
+        request++
         set(ServerState.STARTING)
         queue.execute {
             if (!prepare(context)) {
@@ -166,10 +169,12 @@ object PythonServer {
     }
 
     fun stop() {
+        runningTunnel = null        // a start() before the stop has finished is a new start
+        val mine = ++request
         queue.execute {
             if (boot == null) return@execute
             call("stop")
-            queue.schedule({ readStatus(forceStopped = true) }, 600, TimeUnit.MILLISECONDS)
+            queue.schedule({ if (request == mine) readStatus(forceStopped = true) }, 600, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -182,9 +187,13 @@ object PythonServer {
         queue.execute { if (boot != null) readStatus() }
     }
 
-    /** Rebuild any listener that died while the process was frozen. */
-    fun revive() {
-        queue.execute { if (boot != null) { call("revive"); readStatus() } }
+    /** Rebuild any listener that died while the process was frozen. [then] runs on the main
+     *  thread once the state is up to date. */
+    fun revive(then: (() -> Unit)? = null) {
+        queue.execute {
+            if (boot != null) { call("revive"); readStatus() }
+            if (then != null) android.os.Handler(android.os.Looper.getMainLooper()).post(then)
+        }
     }
 
     /** Blocks the caller until the server answers, or [timeoutMs] passes. */
@@ -204,7 +213,9 @@ object PythonServer {
     private fun readStatus(forceStopped: Boolean = false) {
         val text = call("status_json")?.toString() ?: return
         val status = try { JSONObject(text) } catch (_: Exception) { return }
-        val running = status.optBoolean("running")
+        // Stopping takes a second or more (each listener is waited for); a stopped server that is
+        // still closing is not "running".
+        val running = status.optBoolean("running") && runningTunnel != null
         val err = if (status.isNull("error")) null else status.optString("error")
         when {
             running -> set(ServerState.RUNNING)

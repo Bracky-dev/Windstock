@@ -45,10 +45,11 @@ mkdir -p "$STAGE/assets/zbrt/host"; cp "$UP/build-arm64/core/libzbproxy.so" "$ST
 cp "$REPO/work/translator64/NOTICE" "$STAGE/assets/NOTICE.txt"
 cp "$REPO/work/translator64/zb-app/LICENSE-AGPL-3.0" "$STAGE/assets/LICENSE-AGPL-3.0.txt"
 # the game's own Java, loaded by its own class loader (so System.loadLibrary reaches the proxies)
-mkdir -p "$OUT/gamedex0"; unzip -p "$GAMEAPK" classes.dex > "$OUT/gamedex0/classes.dex"
+# with the JNIBridge default-method fix (Android 17, GitHub issue #2)
+mkdir -p "$OUT/gamedex0"; "$HERE/tools/patch_game_dex.sh" "$GAMEAPK" "$OUT/gamedex0/classes.dex"
 ( cd "$OUT/gamedex0" && zip -q -X "$STAGE/assets/game-classes.zip" classes.dex )
 # the Windstock agent: arm64 Frida gadget in script mode + the t64 bundle
-cp "$HERE/tools/cache/frida-gadget-16.7.19-android-arm64.so" "$LIBS/libfrida-gadget.so"
+python3 "$HERE/tools/gadget_16k.py" "$HERE/tools/cache/frida-gadget-16.7.19-android-arm64.so" "$LIBS/libfrida-gadget.so"
 cp "$REPO/work/mods/windstock-t64.js" "$LIBS/libfrida-gadget.script.so"
 printf '{\n  "interaction": {\n    "type": "script",\n    "path": "libfrida-gadget.script.so"\n  }\n}\n' \
     > "$LIBS/libfrida-gadget.config.so"
@@ -102,10 +103,10 @@ zip -q -d "$OUT/app.apk" "assets/game/*" 2>/dev/null || true
 # the game's Java classes (com.unity3d.player.*, Niantic, Upsight) as the next classesN.dex
 n=1; while unzip -l "$OUT/app.apk" "classes$([ $n = 1 ] || echo $n).dex" >/dev/null 2>&1; do n=$((n+1)); done
 mkdir -p "$OUT/gamedex"
-unzip -p "$GAMEAPK" classes.dex > "$OUT/gamedex/classes$n.dex"
+cp "$OUT/gamedex0/classes.dex" "$OUT/gamedex/classes$n.dex"
 ( cd "$OUT/gamedex" && zip -q -X "$OUT/app.apk" "classes$n.dex" )
 ( cd "$DATA_CACHE" && zip -0 -q -X -r "$OUT/app.apk" assets )
-"$BT/zipalign" -f -p 4 "$OUT/app.apk" "$OUT/aligned.apk"
+"$BT/zipalign" -f -P 16 4 "$OUT/app.apk" "$OUT/aligned.apk"
 "$BT/apksigner" sign --ks "$HERE/tools/windstock-launcher.jks" --ks-pass pass:windstock --key-pass pass:windstock \
     --ks-key-alias windstock --out "$HERE/build/Windstock64.apk" "$OUT/aligned.apk"
 "$BT/apksigner" verify "$HERE/build/Windstock64.apk"

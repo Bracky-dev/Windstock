@@ -92,7 +92,7 @@ python3 "$IOS/tools/extract_settings_help.py" "$SERVER/settings.py" \
 echo "==> research art + data tables"
 cp -R "$SERVER/research_art" "$OUT/research_art"
 cp -R "$SERVER/friends_art" "$OUT/friends_art"          # the Friends screens' icons
-for f in soundpack_catalogue.json spawn_rates_2016.json gen2_sizes.json; do
+for f in soundpack_catalogue.json spawn_rates_2016.json gen2_sizes.json VERSION; do
     [ -f "$SERVER/$f" ] && cp "$SERVER/$f" "$OUT/"
 done
 

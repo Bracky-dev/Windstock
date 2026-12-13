@@ -67,7 +67,7 @@ for l in "$W"/data/lib/armeabi-v7a/*.so; do
     case "$(basename "$l")" in libfrida-gadget*) ;; *) cp "$l" "$A/guest/";; esac
 done
 rm -rf "$W/data/lib"
-mkdir -p "$W/gamedex"; unzip -p "$ORIG071" classes.dex > "$W/gamedex/classes.dex"
+mkdir -p "$W/gamedex"; "$HERE/tools/patch_game_dex.sh" "$ORIG071" "$W/gamedex/classes.dex"   # Android 17 JNIBridge fix
 (cd "$W/gamedex" && zip -q -X "$A/game-classes.zip" classes.dex)
 
 echo "==> host java"

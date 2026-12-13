@@ -170,6 +170,20 @@ else:
 open(p, "w", encoding="utf-8").write(s)
 PY
 
+echo "==> Android 15+ / 17 compatibility"
+# Android 15 (One UI 7) refuses to install apps targeting below API 24
+# (INSTALL_FAILED_DEPRECATED_SDK_VERSION, GitHub issue #1). 0.35 targets 23; its native libs
+# only link NDK-public libraries and have no text relocations, so 24 is safe.
+if grep -q '^  targetSdkVersion:' "$WORK/src/apktool.yml"; then
+    sed -i '' -E "s/^  targetSdkVersion: '?2[0-3]'?$/  targetSdkVersion: 24/" "$WORK/src/apktool.yml"
+    echo "    $(grep '^  targetSdkVersion:' "$WORK/src/apktool.yml" | xargs)"
+else
+    echo "    WARNING: manifest kept binary (GAME_PACKAGE unchanged) -- targetSdk stays 23" >&2
+fi
+# Android 17 calls a new default ServiceConnection overload Unity's JNIBridge can't answer
+# (GitHub issue #2).
+python3 "$HERE/tools/patch_jnibridge.py" "$WORK/src"
+
 echo "==> agent + config"
 LIB="$WORK/src/lib/armeabi-v7a"
 mkdir -p "$LIB"

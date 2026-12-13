@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.windstock.launcher.server.PythonServer
 import com.windstock.launcher.ui.GameEditorScreen
 import com.windstock.launcher.ui.GameSettingsScreen
 import com.windstock.launcher.ui.LogScreen
@@ -137,7 +136,7 @@ private fun Root() {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.addObserver(LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) PythonServer.revive()
+            if (event == Lifecycle.Event.ON_RESUME) Launcher.resumed(context)
         })
     }
 
