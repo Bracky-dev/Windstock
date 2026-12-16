@@ -230,6 +230,15 @@ def do(a, b, a_uid, b_uid):
                 fam = protocol.pokemon_family(int(c["pokemon_id"]))
                 giver.CANDY[fam] = giver.CANDY.get(fam, 0) + candy
             _receive(taker, c, giver)
+    try:
+        import events
+        bonus = int(events.get().get("trade_xp") or 0)
+    except Exception:
+        bonus = 0
+    if bonus:                                    # Christmas: a trade earns XP for both
+        for who in (pa, pb):
+            who.XP += bonus
+            who.LEVEL = world.level_for_xp(who.XP)
     pa.save()
     pb.save()
     with _lock:

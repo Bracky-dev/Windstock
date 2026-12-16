@@ -72,6 +72,12 @@ DEFAULTS = {
     # "11:00-14:00" event runs 11-2 wherever they are, and Halloween starts at their
     # midnight. false = everyone gets the server's clock (one moment for all).
     "local_time": True,
+    # Christmas: lure_all = every PokeStop carries a Lure, placed "by" a random trainer
+    # whose profile is public; trade_xp = XP each side gets from a trade; gift_tier
+    # "christmas" = friends' gifts hold the better items.
+    "lure_all": False,
+    "trade_xp": 0,
+    "gift_tier": "",
 }
 
 # Halloween (Windstock: Oct 20 - Nov 1; 2016 ran Oct 26 - Nov 1), in two parts, with
@@ -116,6 +122,9 @@ PRESETS = {
                          "boost_share": 0.45,
                          "boost_label": "Dark&Shadow", "boost_icon": "ghost",
                          "theme": "halloween", "theme_look": True},
+    "Christmas":        {"event_name": "Christmas", "species_mode": "all",
+                         "xp_bonus": 2, "xp_bonus_label": "2x XP",
+                         "lure_all": True, "trade_xp": 2000, "gift_tier": "christmas"},
 }
 
 # Built-in yearly events, on every server without anyone scheduling them (events.json
@@ -126,6 +135,8 @@ SEASONAL = [
      "from": "10-20", "to": "10-29"},
     {"name": "Halloween Finale", "preset": "Halloween Finale", "start": "00:00", "end": "24:00",
      "from": "10-30", "to": "11-01"},
+    {"name": "Christmas", "preset": "Christmas", "start": "00:00", "end": "24:00",
+     "from": "12-25", "to": "12-25"},
 ]
 
 # The Windstock calendar: a weekly rotation that runs on the public server by itself, so
@@ -560,7 +571,25 @@ def _sanitize(c):
     c["local_time"] = bool(c.get("local_time", True))
     c["seasonal_on_phone"] = bool(c.get("seasonal_on_phone", False))
     c["boost_icon"] = str(c.get("boost_icon") or "")[:20]
+    c["lure_all"] = bool(c.get("lure_all", False))
+    c["trade_xp"] = _clampi(c.get("trade_xp"), 0, 100000, 0)
+    c["gift_tier"] = str(c.get("gift_tier") or "")[:20]
     return c
+
+
+def christmas_lure(fort_id):
+    """The Lure every stop carries while lure_all is on: placed "by" one public trainer
+    (a different one per stop, changing each hour). None when the event is off."""
+    try:
+        if not get().get("lure_all"):
+            return None
+        import siteaccounts, zlib
+    except Exception:
+        return None
+    names = siteaccounts.public_trainers()
+    hour = int(time.time() // 3600)
+    by = names[zlib.crc32(f"{fort_id}|{hour}".encode()) % len(names)] if names else "Windstock"
+    return {"item": 501, "expires_ms": (hour + 1) * 3600 * 1000, "by": by, "xmas": True}
 
 
 def _until_ms(v):

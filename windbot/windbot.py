@@ -51,6 +51,7 @@ The game server is asked over loopback (/windstock/players and
 import asyncio
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -81,7 +82,7 @@ GITHUB_REPO = os.environ.get("GITHUB_REPO", "project-windstock/Windstock").strip
 WATCH_CHAT = os.environ.get("WINDBOT_WATCH_CHAT", "") == "1"   # needs Message Content Intent
 WINDBOT_REPORT_CHANNEL = os.environ.get("WINDBOT_REPORT_CHANNEL", "").strip()  # id; default: #moderator-only
 WINDBOT_OWNER = int(os.environ.get("WINDBOT_OWNER", "1299121490666586123") or 0)   # bracky: WindBot obeys them
-WINDBOT_MODS = os.environ.get("WINDBOT_MODS", "chucny:1124777209777897532,bracky:1299121490666586123").strip()
+WINDBOT_MODS = os.environ.get("WINDBOT_MODS", "bracky:1299121490666586123").strip()
 # 2026-10-13: Discord trading is paused while the trade rework is prepared. "" turns it back on.
 TRADE_DISABLED = "Trading is disabled due to preparation of its rework coming out August 15."
 POLL_SECONDS = max(15, int(os.environ.get("POLL_SECONDS", "30") or 30))
@@ -391,6 +392,8 @@ class Windbot(discord.Client):
                      "intro": False, "countdown": None, "counted": False}
         self.xmas_shown = None            # the countdown text the card has now
         self.xmas_lock = asyncio.Lock()
+        #   bumps     Disboard "Bump done" messages already rewarded: {"seen": [message ids]}
+        self.bumps = {"seen": []}
         #   memory    what the mods taught WindBot: [{"t": text, "by": name, "at": unix}]
         #   activity  recent things mods may ask about: [{"at": unix, "t": text}]
         self.logbook = []
@@ -437,6 +440,8 @@ class Windbot(discord.Client):
                              "intro": x.get("intro") if isinstance(x.get("intro"), int) else bool(x.get("intro")),
                              "intro_v": int(x.get("intro_v") or 0), "countdown": int(x["countdown"]) if x.get("countdown") else None,
                              "counted": bool(x.get("counted"))}
+            if isinstance(d.get("bumps"), dict):
+                self.bumps = {"seen": [int(i) for i in d["bumps"].get("seen") or []]}
             if isinstance(d.get("memory"), list):
                 self.memory = [n for n in d["memory"] if isinstance(n, dict) and n.get("t")]
             return
@@ -456,7 +461,8 @@ class Windbot(discord.Client):
                            "event": self.event, "event_known": self.event_known,
                            "bounties": self.bounties, "bounty_channel": self.bounty_channel,
                            "stickies": {str(c): s for c, s in self.stickies.items()},
-                           "memory": self.memory, "activity": self.logbook, "xmas": self.xmas}, fh)
+                           "memory": self.memory, "activity": self.logbook, "xmas": self.xmas,
+                           "bumps": self.bumps}, fh)
             os.replace(STATE_FILE + ".tmp", STATE_FILE)
         except OSError as e:
             _log(f"could not save state: {e}")
@@ -676,6 +682,11 @@ class Windbot(discord.Client):
                 return
         except Exception as e:
             _log(f"language watch failed: {e!r}")
+        if message.author.id == DISBOARD_ID:
+            try:
+                await bump_reward(message)
+            except Exception as e:
+                _log(f"bump reward failed: {e!r}")
         if (self.user and self.user in message.mentions and not message.author.bot
                 and message.guild is not None and is_ai_channel(message.channel)):
             try:
@@ -1246,7 +1257,7 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 ASK_COOLDOWN = 0# seconds between questions from one person
 ASK_DAILY = 400                   # questions answered per day in all (free-tier limits)
 MOD_PING_EVERY = 30 * 60          # one person can bring the mods in once per half hour
-MOD_NAMES = "@bracky or @chucny"
+MOD_NAMES = "@bracky"
 SITE_DOCS = ("faq", "start", "downloads")
 DOCS_EVERY = 3600
 LOG_BYTES = 300_000               # biggest log file read
@@ -2087,6 +2098,73 @@ def help_reply(kind, guild):
     return card, view
 
 
+# ------------------------------------------------------------- Disboard bumps
+#
+# Disboard's bot posts "Bump done" after a successful /bump. Whoever ran /bump
+# gets a random reward, paid in game to their linked Windstock trainer. Each
+# Disboard message is rewarded once.
+
+DISBOARD_ID = 302050872383242240
+# (weight, words, coins, {item id: count})
+BUMP_REWARDS = [
+    (50, "150 PokéCoins", 150, {}),
+    (25, "2 Lucky Eggs", 0, {301: 2}),
+    (15, "5 Incense", 0, {401: 5}),
+    (8, "10 Great Balls", 0, {2: 10}),
+    (2, "500 PokéCoins + 1 Ultra Ball", 500, {3: 1}),
+]
+
+
+async def bump_reward(message):
+    """Reward the member who ran /bump, when Disboard says the bump worked."""
+    texts = [message.content or ""]
+    for em in message.embeds:
+        texts += [em.title or "", em.description or ""]
+        texts += [f.value or "" for f in em.fields]
+    if not any("bump done" in t.lower() for t in texts):
+        return
+    if message.id in bot.bumps["seen"]:
+        return
+    meta = getattr(message, "interaction_metadata", None) or getattr(message, "interaction", None)
+    user = getattr(meta, "user", None)
+    if user is None or user.bot:
+        _log(f"bump {message.id}: no member found on the Disboard message")
+        return
+    bot.bumps["seen"] = (bot.bumps["seen"] + [message.id])[-300:]
+    bot.save()
+    text = await pay_bump(user, f"Disboard bump {message.id}")
+    await message.channel.send(text)
+
+
+async def pay_bump(user, why):
+    """Pay one random bump reward to the user's linked trainer; returns the chat line."""
+    who = await bot.trainer_of(user.id)
+    if not who:
+        return (f"Thanks for the bump, {user.mention}! Sign up at {SITE_URL or 'https://windstock.org'}/account "
+                "with **Continue with Discord** and play once to win a random bump reward next time.")
+    _, words, coins, items = random.choices(BUMP_REWARDS, weights=[r[0] for r in BUMP_REWARDS])[0]
+    d = await bot.game_admin("/windstock/admin/reward",
+                             {"login": who["login"], "coins": coins,
+                              "items": {str(k): v for k, v in items.items()}, "why": why})
+    if not d or not d.get("ok"):
+        _log(f"{why}: reward not paid to {who['login']}: {d}")
+        return f"{user.mention}, the bump reward couldn't be paid just now. Mods can check the log."
+    _log(f"{why}: {words} to {who['login']} ({user})")
+    return f"\N{PARTY POPPER} Thanks for the bump, {user.mention}! You won **{words}**."
+
+
+@bot.tree.command(name="bumptest", description="(Mods) Test the bump reward on yourself (pays for real)")
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.guild_only()
+async def bumptest(interaction: discord.Interaction):
+    if not is_mod(interaction.user):
+        return await interaction.response.send_message("Mods only.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    text = await pay_bump(interaction.user, f"/bumptest by {interaction.user}")
+    record(f"/bumptest by {interaction.user}")
+    await interaction.followup.send(text, ephemeral=True)
+
+
 async def auto_help(message):
     """Answer a download/help question said in chat. True when it replied."""
     if (message.author.bot or message.guild is None or not message.content
@@ -2366,6 +2444,7 @@ async def say(interaction: discord.Interaction,
 
 XMAS_START = date(2026, 12, 14)          # day 1; day 12 is Christmas Day
 XMAS_RED = 0xC0392B
+XMAS_ROLE = 1581491172449460225          # the Christmas notification role, pinged with each day's gift
 XMAS_CHANNEL = "\N{CHRISTMAS TREE}12-days-of-christmas"
 # day: (title, coins, {item id: count}, the gift in words)
 XMAS_GIFTS = {
@@ -2634,7 +2713,10 @@ async def xmas_tick():
             bot.save()
     if today in XMAS_GIFTS and str(today) not in posts:
         try:
-            sent = await ch.send(embed=xmas_card(today), view=xmas_view(today))
+            sent = await ch.send(f"<@&{XMAS_ROLE}> Day {today}'s gift is here!",
+                                 embed=xmas_card(today), view=xmas_view(today),
+                                 allowed_mentions=discord.AllowedMentions(
+                                     everyone=False, users=False, roles=[discord.Object(XMAS_ROLE)]))
         except discord.HTTPException as e:
             _log(f"12 days: could not post day {today}: {e!r}")
             return

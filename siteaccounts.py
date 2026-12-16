@@ -119,6 +119,22 @@ def register_hint():
     return f" at {site}/register.html" if site else " on the Windstock website"
 
 
+_public = {"t": 0.0, "names": []}
+
+
+def public_trainers():
+    """Names of trainers whose profile is public (shown on the leaderboard), cached
+    10 minutes; [] when the website is off or can't be reached."""
+    if not enabled():
+        return list(_public["names"])
+    if time.time() - _public["t"] > 600:
+        _public["t"] = time.time()
+        status, body = _call("/api/game/public")
+        if status == 200 and isinstance(body.get("names"), list):
+            _public["names"] = [str(n)[:30] for n in body["names"] if n][:2000]
+    return list(_public["names"])
+
+
 def _post(path, payload):
     """(status, json) from the website; status 0 = could not reach it."""
     return _call(path, payload)

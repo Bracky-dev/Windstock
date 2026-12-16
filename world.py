@@ -2051,7 +2051,11 @@ def fort_modifier(fort_id):
     with _lock:
         m = FORT_MODIFIERS.get(fort_id)
         if not m:
-            return None
+            try:
+                import events
+                return events.christmas_lure(fort_id)     # Christmas: every stop is lured
+            except Exception:
+                return None
         if m.get("expires_ms", 0) <= now:
             FORT_MODIFIERS.pop(fort_id, None)
             expired = True

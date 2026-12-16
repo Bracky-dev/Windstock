@@ -288,11 +288,23 @@ GIFT_ITEMS = [  # (item id, min level, max per gift, weight) -- what the newer g
     (201, 5, 3, 4), (701, 8, 3, 5)]
 
 
+GIFT_ITEMS_XMAS = [  # Christmas: the better items (Ultra Balls, Max Potions, Max Revives, Lucky Eggs, ...)
+    (3, 1, 6, 8), (2, 1, 10, 6), (104, 1, 4, 6), (103, 1, 6, 6), (202, 1, 4, 6), (201, 1, 8, 5),
+    (301, 1, 1, 3), (401, 1, 2, 4), (501, 1, 2, 4), (902, 1, 1, 3), (705, 1, 6, 4), (703, 1, 6, 4)]
+
+
 def _gift_contents(level):
     import random
-    pool = [(i, n, w) for i, lvl, n, w in GIFT_ITEMS if level >= lvl]
+    items = GIFT_ITEMS
+    try:
+        import events
+        if events.get().get("gift_tier") == "christmas":
+            items = GIFT_ITEMS_XMAS
+    except Exception:
+        pass
+    pool = [(i, n, w) for i, lvl, n, w in items if level >= lvl]
     picks = {}
-    for _ in range(random.randint(2, 3)):
+    for _ in range(random.randint(3, 4) if items is not GIFT_ITEMS else random.randint(2, 3)):
         i, n, _w = random.choices(pool, weights=[w for *_x, w in pool])[0]
         picks[i] = picks.get(i, 0) + random.randint(1, n)
     return [{"kind": "item", "item": i, "count": c} for i, c in picks.items()]

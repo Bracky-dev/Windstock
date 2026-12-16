@@ -5431,10 +5431,22 @@ def build_get_map_objects_response(cell_ids, lat, lng) -> bytes:
         for _f in _flist:
             _gym = _f.get("kind") == "gym"
             _fort_pos[f"{_hex_id(_f['id'])}.{16 if _gym else 11}"] = (_f["lat"], _f["lng"])
-    if _lured:
+    try:
+        import events as _evmod
+        _xmas = bool(_evmod.get().get("lure_all"))
+    except Exception:
+        _xmas = False
+    if _lured or _xmas:
         for _cid2 in cells:
             for _kid, _kla, _kln in _l17_centres(_cid2):
                 _fort_pos.setdefault(f"{_hex_id(_kid)}.11", (_kla, _kln))
+
+    if _xmas:                       # Christmas: every stop in play carries a Lure
+        for _xf in list(_fort_pos):
+            if _xf.endswith(".11") and _xf not in _lured:
+                _xm = _evmod.christmas_lure(_xf)
+                if _xm:
+                    _lured[_xf] = _xm
 
     def _cell_of(la, ln):
         try:
