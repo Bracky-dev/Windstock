@@ -15,6 +15,7 @@ import sys
 from http.server import BaseHTTPRequestHandler
 
 import netbase
+import logsafe
 from netbase import (HANDSHAKE_TIMEOUT, IDLE_TIMEOUT, MAX_BODY,      # noqa: F401
                      ThreadingHTTPServer, TLSServer)                 # (ws_boot uses these names)
 
@@ -115,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
             if (not path.startswith(("/plfe", "/windstock/admin/art/"))
                     and path not in _QUIET):
                 log(f"[http] {method} https://{host}{path}"
-                    + (f"?{query}" if query else ""))
+                    + (f"?{logsafe.query(query)}" if query else ""))
             if bracky_site.owns(path):
                 # The public Bracky site. Checked first: it is matched
                 # by exact path, so it cannot shadow the game's own routes.

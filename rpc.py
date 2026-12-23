@@ -19,6 +19,7 @@ import os
 import time
 import pb
 import protocol as P
+import logsafe
 
 API_HOST = "pgorelease.nianticlabs.com"
 API_PATH = "/plfe/0/rpc"          # any non-bootstrap path works
@@ -319,7 +320,7 @@ def _build_returns(reqs, username, log):
             if not lat and not lng:                 # map msg had no fix; use the
                 lat, lng = here                     # player's last known location
             returns.append(P.build_get_map_objects_response(cells, lat, lng))
-            log(f"      -> GET_MAP_OBJECTS: {len(cells)} cells @ ({lat:.5f},{lng:.5f}) + spawns")
+            log(f"      -> GET_MAP_OBJECTS: {len(cells)} cells @ {logsafe.where(lat, lng)} + spawns")
         elif rtype == P.RT.GET_INVENTORY:
             since = P.parse_get_inventory(msg)
             returns.append(P.build_get_inventory_response(since))
@@ -806,7 +807,7 @@ def _build_returns(reqs, username, log):
             # Nearby Pokemon/forts already come from GET_MAP_OBJECTS; an empty
             # PlayerUpdateOutProto means "nothing extra".
             returns.append(b"")
-            log(f"      -> PLAYER_UPDATE @ ({ulat:.5f},{ulng:.5f})")
+            log(f"      -> PLAYER_UPDATE @ {logsafe.where(ulat, ulng)}")
         else:
             returns.append(b"")            # placeholder; client tolerates empties
             log(f"      -> {P.rt_name(rtype)} (#{rtype}) empty response")
@@ -923,7 +924,7 @@ def handle(method, path, query, headers, body, log):
         # only note it when it has actually moved -- otherwise it drowns the log.
         if _moved_far(ll, _logged_loc.get(username, (0.0, 0.0))):
             _logged_loc[username] = ll
-            log(f"   [loc] now at {ll[0]:.5f},{ll[1]:.5f}")
+            log(f"   [loc] now at {logsafe.where(ll[0], ll[1])}")
 
     # (verbose) the raw envelope, for the first few batches only.
     if VERBOSE and reqs and _dump_budget[0] > 0:

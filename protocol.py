@@ -12,6 +12,7 @@ import os
 import struct
 import time
 import pb
+import logsafe
 import colortags
 import settings as _cfg
 
@@ -5870,7 +5871,7 @@ def build_get_map_objects_response(cell_ids, lat, lng) -> bytes:
     # NIGHT without it -- the encounter screen renders black. Keep sending DAY.
     tag = "real fix -> spawns at player" if have_fix else "NO-GPS-FIX (0,0)"
     print(f"   [map] {len(cell_ids)} req cells, {len(cells)} sent; "
-          f"player ({lat:.5f},{lng:.5f}) [{tag}]; "
+          f"player {logsafe.where(lat, lng)} [{tag}]; "
           f"{spawned} mons, {forts_n} stops/gyms", flush=True)
     return w.to_bytes()
 

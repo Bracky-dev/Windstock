@@ -28,6 +28,7 @@ import os
 import time
 
 import datadir
+import logsafe
 
 CAPTURE_DIR = os.path.join(datadir.DATA_DIR, "gmm_captures")
 _MAX_CAPTURES = 200
@@ -376,8 +377,7 @@ def handle(method, path, query, headers, body, log):
         lat, lng = tile_to_latlng(sum(xs) / len(xs) + 0.5,
                                   sum(ys) / len(ys) + 0.5, z)
         log(f"[gmm] {len(tiles)} tiles z{sorted(zs)} "
-            f"x {min(xs)}-{max(xs)} y {min(ys)}-{max(ys)} "
-            f"~({lat:.5f},{lng:.5f})"
+            f"{logsafe.where(lat, lng)}"
             + (f"  saved {name}" if name else ""))
     else:
         log(f"[gmm] {method} {path}  body={len(body or b'')}B (unparsed)"
